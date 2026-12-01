@@ -1,0 +1,187 @@
+# ViewCurrent — Implementation Plan
+
+Personal tool that (A) summarizes what is trending on YouTube in other creators' public videos and (B) uses a local AI CLI to turn that evidence into a launch plan for a new channel.
+
+- **User:** personal use only (no distribution).
+- **Markets:** US (English) first, Vietnam (Vietnamese) collected for later.
+- **Target channel:** faceless, ElevenLabs AI voice, visuals made in code (three.js, HyperFrames, Remotion). Creator edits every script.
+- **Not in scope:** own-channel analytics (use YouTube Studio), predictions/probabilities, machine-scan tool routing (deferred), distribution to other users.
+
+Facts verified against official documentation on 2026-12-01. **[unverified]** = could not be confirmed; checked in M0 or labelled in the app.
+
+---
+
+## 1. Verified constraints
+
+### YouTube Data API v3
+| Item | Fact |
+|---|---|
+| Quota | 10,000 units/day (general). `search.list`: own bucket, 100 calls/day (since 2026-06). `videos.batchGetStats`: own bucket, 10,000 units/day. |
+| Costs | `videos.list`, `channels.list`, `playlistItems.list` = 1 unit; ≤50 IDs per `videos.list`. Invalid requests still cost ≥1. |
+| Charts | `chart=mostPopular` only returns Trending Music/Movies/Gaming since 2025-07-21 → useless for general niche discovery. |
+| Search | ≤50 results/page; `publishedAfter`, `regionCode`, `relevanceLanguage`, `videoCategoryId`, `order=viewCount`. Non-relevance sorts with date filters may be incomplete. Use `playlistItems.list` for a channel's latest uploads. |
+| Public stats | views, likes, comments, duration, live status. **No Shorts flag, no watch time, no retention, no demographics.** |
+| View-count changes | 2025-03-31 Shorts count every start/replay; 2026-08-27 all formats count from first frame; 2026-11-16 co-views included. Windows crossing these dates are marked. |
+
+### YouTube API policies (accepted risk for personal use)
+- API data stored ≤ 30 days, then deleted or refreshed.
+- Allowed: simple math (sums, differences, averages, sort by views). Prohibited: ranking/tracking views between channels as gamification, custom channel scores from ratios, estimating watch time/satisfaction/demographics, showing a view count different from YouTube's, merging with other data unlabelled.
+- One Google Cloud project, one key. No scraping, no undocumented endpoints.
+- **Decision:** no compliance audit (default quota is enough). Accepted risks: derived niche metrics/scores and sending summarized API data to Claude/Codex **[unverified whether allowed]**. Worst case: key restricted/revoked. Revisit before ever sharing the tool.
+
+### YouTube monetization/content policies (drive stage 9)
+- **Inauthentic content** (renamed 2025-07-15): not monetizable — "AI-generated content made with generic or unoriginal templates giving the impression of mass production". Allowed — "using AI to visualize a unique character and narrative you invented". (support.google.com/youtube/answer/1311392)
+- **Reused content:** others' content with minimal changes is not original.
+- **AI disclosure:** required for realistic synthetic content (real people, real events, realistic scenes). Not required for non-realistic content or AI-assisted scripts/titles/thumbnails. (answer/14328491)
+- **Copyright:** generally protects human creations; use Audio Library / licensed assets. (answer/2797466)
+
+### Google Trends
+- Trends API is alpha (limited testers); YouTube Search support **[unverified]**. No scraping (Google ToS). → Not used in MVP; keywords are "Candidate" only.
+
+### Local AI CLIs
+- `claude -p`: new session per call; `--no-session-persistence` saves no transcript; `--tools "WebSearch,WebFetch"` + `--disallowedTools "mcp__*"` limits tools; `--json-schema` + `--output-format json` validates output.
+- **M0 verified (Claude Code 2.1.332):** `--safe-mode` disables CLAUDE.md, skills, plugins, hooks, MCP servers and output styles while keeping subscription login. A test showed global rules present without it and absent with it; `--no-session-persistence` saved no transcript.
+- Whether scripted `claude -p` counts against subscription limits: **[unverified]**.
+- **M0 verified (codex-cli 0.172.0):** `codex exec --ephemeral --sandbox read-only --skip-git-repo-check -o <file>` saved no session file. Global `~/.codex/AGENTS.md` still loads (also with `--ignore-user-config`), but output-only prompts are answered directly — accepted. Avoid `--trust` (persists even with `--ephemeral`). Web search flag for `exec` **[unverified]**.
+
+---
+
+## 2. Part A — Trend collector
+
+### Runs
+- Python (stdlib `sqlite3`, `urllib`, `json`), SQLite (WAL).
+- Triggers: Windows Task Scheduler at logon + every 3 h while logged on; manual `run.bat`.
+- `task.bat on|off` enables/disables the scheduled task (`schtasks /Change /ENABLE|/DISABLE`).
+- Manual run: collect → rebuild report/exports → open `report.html`. Scheduled runs are silent.
+- Every run snapshots **all** tracked videos (~600 units, ~6% quota). Laptop off = gap, never filled with guesses.
+
+### Discovery (niches emerge, not user-defined)
+- 100 searches/day split **70 US / 30 VN** (config). Queries per YouTube category × market, `publishedAfter = now − 7d`.
+- Markets: US = `regionCode=US`, `relevanceLanguage=en`; VN = `regionCode=VN`, `relevanceLanguage=vi`.
+- Channels recurring in results are tracked; their uploads checked daily via `playlistItems.list`.
+- Own channel added as a tracked channel (public stats only, no OAuth).
+- Known bias: search favours big channels → shown as a coverage label.
+
+### Grouping
+- **Niche:** clusters of shared title/tag phrases (2–3 words; 2–4 syllables for Vietnamese) + YouTube `topicDetails`. Auto-label: top phrases + topic, e.g. "Science · black holes / space facts".
+- **Format:** rule-based — Short, <8 min, 8–20 min, >20 min; title patterns ("vs", "how to", "top N", "explained"); live/premiere.
+- **Shorts:** duration ≤ 180 s **and** player `embedHeight ≥ embedWidth` (`videos.list part=player&maxHeight=720`, no extra quota — fetch with the snapshot call). Labelled "inferred Short". Always a separate list. M0: duration alone 90% (10 short horizontal videos misread); with aspect check 100/100.
+
+### Metrics
+- **Views gained** = current views − views at window start. Windows: ~24 h (±6 h tolerance), 7 d (±12 h), ~30 d (oldest snapshot ≤30 d). Actual span always shown.
+- Videos newer than the window: gain = current views (exact). Older videos with one snapshot: "insufficient data".
+- **Breakout:** top 10% of its bucket (niche × format × age band 0–2 d / 2–7 d / 7–30 d × subscriber band <10k / 10k–100k / 100k–1M / >1M) by 7-day gain.
+- **Popular** = total 7-day gain. **Growing** = this week vs previous week on the same videos (tracked ≥14 d). New-entrant breakouts reported separately.
+- **Broad** = ≥4 channels with breakouts and top video <50% of topic gain. **Spike** = top video ≥70%. **Mixed** = between.
+- **Coverage:** channels, videos, % good snapshots; "Low coverage" if <20 channels, <100 videos or <80%.
+- **Durability** (indirect, not retention): views gained days 8–30 after publish.
+
+### Outputs
+- `report.html` — single offline file, data and chart library embedded. Per market: top niches/topics/formats per window, view-gain lines per niche, Broad-vs-Spike scatter (channels × top-video share), sortable tables linking to videos, data-health panel (runs, gaps, quota, purge log, view-count change markers).
+- `export.md` — metric definitions + labels, top niches/topics/formats/keywords per market and window, top supporting videos. Small enough to paste into a chat.
+- `export.json` — full detail for deeper analysis.
+
+### Storage model
+- `niche`, `channel`, `video` (each with `fetched_at`), `snapshot(video_id, ts, views, likes, comments)`, `video_niche(method)`, `phrase(source)`, `metric_change_event`, `collection_run(units, gaps, errors)`.
+- **Purge (every run):** API data, snapshots, exports and `evidence.md` files older than 30 days are deleted; still-tracked videos/channels are refreshed instead.
+
+---
+
+## 3. Part B — AI launch pipeline
+
+### Commands
+- `plan.bat niches` → stage 2 → **you pick one niche**.
+- `plan.bat build <niche>` → stages in order: **9 → 3 → 4 → 5 → 6 → 7 → 8**.
+- `plan.bat replan "<note>"` → rebuilds the schedule from own-channel view gains + your note.
+
+Each stage = **one fresh CLI call**. Inputs are files (latest `export.md`, earlier stage outputs), never chat history. Outputs go to `runs/<date>/NN-stage.md`.
+
+### Stages
+| # | Stage | Output |
+|---|---|---|
+| 2 | Niche selection | 3–5 niches, each scored 1–5 with a one-line reason on: Demand (views gained), Breadth (Broad/Mixed/Spike), Competition (channel count/size), Production fit (code-animated visuals + AI voice + schedule), Policy risk, Monetization potential (Not measured). No weighted total. Audience persona written by AI, labelled "Not measured". Returned as validated JSON. |
+| 9 | Policy check | Inauthentic/reused content risk for the chosen niche + format, AI-disclosure needs, copyright/music/assets, license notes. Links to official policies. |
+| 3 | Competitors | 5–10 channels, formulas that work, gaps. |
+| 4 | Keywords | Pillar and long-tail (Candidate, from titles/tags); seasonal topics (Not measured, from AI knowledge/web). |
+| 5 | Branding | 10 name options with handle availability checked (`channels.list forHandle`, 1 unit each), description, channel tags, tone of voice. |
+| 6 | Visual system | Palette, typography, motion rules, reusable scene components, one reusable character component/3D model; library licenses (three.js, HyperFrames, Remotion) with "checked on" date. |
+| 7 | Channel setup | Settings checklist + paste-ready text. |
+| 8 | Content plan | 30 ideas; 8–12-week schedule starting at **2 long-form/week** (Mon/Thu) with Shorts in between; step to **3/week** (Mon/Wed/Fri, ~48 h apart) after holding 2/week for 3 weeks. Every video includes time for you to edit the script and add your own angle. |
+| 1 | Machine scan + tool routing | **Deferred.** |
+
+### Evidence and output contract (`ai/prompts/_rules.md`)
+- Every claim tagged **Measured** (YouTube API numbers), **Candidate** (title/tag phrases) or **Not measured** (AI judgment, web).
+- Supporting videos cited by ID. No predictions or probabilities.
+- Required headings per stage; the runner rejects output missing any and retries once.
+- Measured numbers and video IDs go to `runs/<date>/evidence.md` (purged at 30 days). Stage files keep conclusions only and reference the evidence file. Re-running a stage rebuilds evidence from fresh data.
+
+### CLI runner
+- Default **Claude**: `claude -p --safe-mode --tools "WebSearch,WebFetch" --disallowedTools "mcp__*" --no-session-persistence`, run from `ai/`. Stage 2 adds `--output-format json --json-schema`.
+- Switch to **Codex** in config: `codex exec --ephemeral --sandbox read-only --skip-git-repo-check -o <file>`.
+- The CLI only prints; the runner writes files.
+- Fallback if `--safe-mode` still loads global rules: `--bare` with an API key.
+
+### One standard, three wrappers
+- **Source of truth:** `ai/prompts/NN-stage.md` + `ai/prompts/_rules.md`.
+- **Headless:** runner passes the prompt files to the CLI.
+- **Interactive Claude:** project skill `.claude/skills/viewcurrent-analyze/SKILL.md` — points to the prompt files and latest export.
+- **Codex:** `ai/AGENTS.md` — same rules by reference.
+- Skill is inspected with NVIDIA `skill-inspector` and approved before install.
+
+---
+
+## 4. Project layout
+
+```
+ViewCurrent/
+  PLAN.md
+  run.bat  task.bat  plan.bat
+  collector/            # Python: collect, group, metrics, purge, report, export
+  ai/
+    AGENTS.md
+    prompts/_rules.md
+    prompts/NN-stage.md
+  .claude/skills/viewcurrent-analyze/SKILL.md
+  data/                 # SQLite            (gitignored)
+  out/                  # report + exports  (gitignored)
+  runs/                 # stage outputs     (gitignored)
+  config.json           # markets, split, CLI choice
+  .env / key file       # API key           (gitignored)
+```
+
+---
+
+## 5. Milestones
+
+| Milestone | Work | Acceptance criteria |
+|---|---|---|
+| **M0** (2–3 days) | Checks | ✅ `claude -p --safe-mode` excludes global CLAUDE.md. ✅ `codex exec --ephemeral` writes no session file. ✅ `.gitignore`. ✅ API key works. ✅ Shorts rule (duration + aspect) 100% on 100 hand-labelled videos. **M0 done.** |
+| **M1** (1–2 wk) | Collector, SQLite, purge, `run.bat`, `task.bat on/off` | 7 days of US + VN data; quota <30%; test proves nothing >30 days survives purge; task toggles cleanly. |
+| **M2** (1–2 wk) | Niche discovery, windows, `report.html`, `export.md`/`.json` | Numbers match hand calculation on fixtures; Broad/Mixed/Spike labels; Shorts separate; `export.md` pasteable. |
+| **M3** (1–2 wk) | AI pipeline: prompts, `_rules.md`, runner, output checks, CLI switch, skill, `ai/AGENTS.md`, `plan.bat niches/build` | Stage 2 returns valid JSON for 3–5 niches; build runs 9, 3–8 in order; missing heading → retry; no transcripts saved; Codex switch works; skill passes `skill-inspector`, then inventory + AGENTS.md updated. |
+| **M4** (3–5 days) | Own channel tracking, `plan.bat replan` | New schedule reflects own-channel view gains and the note; 2→3/week ramp rule applied. |
+
+Total ≈ 5–7 weeks.
+
+### Work split
+- **Codex:** collector, database, metrics, purge, pipeline runner, output checks, batch scripts.
+- **Claude:** `report.html` design and charts, prompt files, `_rules.md`, skill, `ai/AGENTS.md`.
+- **Contract first:** Claude defines `export.json` and stage-2 JSON schemas; Codex implements.
+
+### Tied changes (done in M3, after skill approval)
+- `C:/Users/SonSiu/Documents/AI Skills/installed-skills.md`: split into **Global skills** (`Skill | Purpose | Apps`, current rows) and **Project skills** (`Skill | Purpose | Project | Apps`), first row `viewcurrent-analyze | Run ViewCurrent niche/launch analysis with fixed evidence rules. | ViewCurrent | Claude Code`.
+- `C:/Users/SonSiu/.agents/AGENTS.md` §7 replaced with the agreed two-table wording.
+
+---
+
+## 6. Later
+- Stage 1: hardware scan + free-tier tool routing (AI web-searches current tiers, "checked on" date).
+- Alerts after each collection run (e.g. "niche turns Broad").
+- Trends API if alpha access covers YouTube Search.
+
+## 7. Open risks
+- `--safe-mode` may not exclude global rules → `--bare` needs a paid API key.
+- Scripted `claude -p` may consume subscription limits quickly.
+- Policy permission to send API data to AI services is unconfirmed.
+- Search bias toward big channels may hide small-creator niches.
+- Code-template visuals + AI voice sit close to the inauthentic-content line; per-video script editing and varied visuals are mandatory.

@@ -1,0 +1,10 @@
+# YouTube API data and generated outputs (30-day retention, never committed)
+data/
+out/
+runs/
+
+# Secrets
+.env
+*.key
+
+__pycache__/
