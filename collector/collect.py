@@ -20,7 +20,7 @@ else:
 
 SNAPSHOT_CANDIDATES = """FROM video WHERE published_at >= ?
     AND NOT EXISTS (SELECT 1 FROM snapshot WHERE video_id = video.id AND ts >= ?)
-    AND (lang_match IS NOT 0 OR NOT EXISTS (SELECT 1 FROM snapshot WHERE video_id = video.id))
+    AND (lang_match = 1 OR lang_match IS NULL)
 """
 
 
@@ -552,8 +552,12 @@ class Collection:
                         self.errors.insert(0, self.previous_run_error)
                 with db.write_batch(self.connection):
                     self.connection.execute(
-                        "UPDATE collection_run SET finished_at = ?, errors = ? WHERE id = ?",
-                        (db.timestamp(self.clock()), "\n".join(self.errors) or None, self.run_id),
+                        "UPDATE collection_run SET finished_at = ?, errors = ?, purge_json = ? WHERE id = ?",
+                        (
+                            db.timestamp(self.clock()), "\n".join(self.errors) or None,
+                            json.dumps(self.purge_counts) if self.purge_counts is not None else None,
+                            self.run_id,
+                        ),
                     )
         for row in self.connection.execute(
             "SELECT market, COUNT(*) AS total FROM channel WHERE tracked = 1 GROUP BY market"

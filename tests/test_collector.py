@@ -698,12 +698,19 @@ class CollectorTests(unittest.TestCase):
                          [("match", "fr", "EN-US", 1), ("mismatch", "vi-VN", None, 0),
                           ("unknown", None, None, None)])
 
+        # A pre-classified mismatch is skipped even if it has never had a snapshot.
+        self.insert_video("never-snapshotted")
+        self.connection.execute("UPDATE video SET lang_match = 0 WHERE id = 'never-snapshotted'")
+        self.connection.commit()
         self.api.reset_mock()
         self.assertEqual(self.run_collector(NOW + timedelta(hours=3), no_search=True)[0], 0)
         self.api.assert_called_once()
         self.assertEqual(self.api.call_args.args[1]["id"], "match,unknown")
         counts = self.connection.execute("SELECT video_id, COUNT(*) FROM snapshot GROUP BY video_id")
         self.assertEqual([tuple(row) for row in counts], [("match", 2), ("mismatch", 1), ("unknown", 2)])
+        purge_counts = self.connection.execute("SELECT purge_json FROM collection_run WHERE id = ?",
+                                               (first.run_id,)).fetchone()[0]
+        self.assertEqual(json.loads(purge_counts), dict(snapshots=0, videos=0, channels=0, out=0, evidence=0))
 
     def test_snapshot_budget_prioritizes_oldest_and_picks_up_remaining_after_reset(self):
         self.config["daily_unit_budget"] = 1

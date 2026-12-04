@@ -18,9 +18,8 @@ powershell -NoProfile -Command ^
     "  'on' {" ^
     "    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value;" ^
     "    $root = [Security.SecurityElement]::Escape((Get-Item -LiteralPath $env:VIEWCURRENT_TASK_ROOT).FullName);" ^
-    "    $exe = [Security.SecurityElement]::Escape((Join-Path $PSHOME 'powershell.exe'));" ^
-    "    $script = '$process = Start-Process -FilePath $env:ComSpec -ArgumentList ''/d /c .\run.bat'' -WindowStyle Hidden -Wait -PassThru; exit $process.ExitCode';" ^
-    "    $arguments = '-NoProfile -WindowStyle Hidden -Command ' + [char]34 + $script + [char]34;" ^
+    "    $exe = [Security.SecurityElement]::Escape((Join-Path $env:windir 'System32\conhost.exe'));" ^
+    "    $arguments = '--headless cmd /d /c .\run.bat --scheduled';" ^
     "    $xml = '<Task version={0} xmlns={1}>' -f ('{0}1.2{0}' -f [char]34), ('{0}http://schemas.microsoft.com/windows/2004/02/mit/task{0}' -f [char]34);" ^
     "    $xml += '<Triggers><LogonTrigger><Repetition><Interval>PT3H</Interval></Repetition><UserId>{0}</UserId></LogonTrigger></Triggers>' -f $user;" ^
     "    $xml += '<Principals><Principal id={0}Collector{0}><UserId>{1}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>' -f [char]34, $user;" ^

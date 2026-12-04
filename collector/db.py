@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS collection_run (
     units INTEGER NOT NULL DEFAULT 0,
     gaps_note TEXT,
     errors TEXT,
-    search_exhausted INTEGER NOT NULL DEFAULT 0
+    search_exhausted INTEGER NOT NULL DEFAULT 0,
+    purge_json TEXT
 );
 CREATE INDEX IF NOT EXISTS collection_run_quota_day ON collection_run(quota_day);
 CREATE INDEX IF NOT EXISTS collection_run_started ON collection_run(started_at);
@@ -104,7 +105,10 @@ def connect(path=DB_PATH):
         with write_batch(connection):
             migrations = {
                 "market_day": {"search_state_json": "TEXT NOT NULL DEFAULT '{}'"},
-                "collection_run": {"search_exhausted": "INTEGER NOT NULL DEFAULT 0"},
+                "collection_run": {
+                    "search_exhausted": "INTEGER NOT NULL DEFAULT 0",
+                    "purge_json": "TEXT",
+                },
                 "video": {
                     "default_audio_language": "TEXT",
                     "default_language": "TEXT",

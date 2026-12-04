@@ -77,9 +77,9 @@ Facts verified against official documentation on 2026-12-01. **[unverified]** = 
 - **Durability** (indirect, not retention): views gained days 8–30 after publish.
 
 ### Outputs
-- `report.html` — single offline file, data and chart library embedded. Per market: top niches/topics/formats per window, view-gain lines per niche, Broad-vs-Spike scatter (channels × top-video share), sortable tables linking to videos, data-health panel (runs, gaps, quota, purge log, view-count change markers).
+- `report.html` — single offline file, data embedded, charts drawn as inline SVG (no chart library; M2 decision). Per market: top niches/topics/formats per window, view-gain lines per niche, Broad-vs-Spike scatter (channels × top-video share), sortable tables linking to videos, data-health panel (runs, gaps, quota, purge log, view-count change markers).
 - `export.md` — metric definitions + labels, top niches/topics/formats/keywords per market and window, top supporting videos. Small enough to paste into a chat.
-- `export.json` — full detail for deeper analysis.
+- `export.json` — contract in `docs/export-schema.md` (v1); top 100 niches/keywords per market × kind, ~2 MB.
 
 ### Storage model
 - `niche`, `channel`, `video` (each with `fetched_at`), `snapshot(video_id, ts, views, likes, comments)`, `video_niche(method)`, `phrase(source)`, `metric_change_event`, `collection_run(units, gaps, errors)`.
@@ -136,7 +136,8 @@ Each stage = **one fresh CLI call**. Inputs are files (latest `export.md`, earli
 ViewCurrent/
   PLAN.md
   run.bat  task.bat  plan.bat
-  collector/            # Python: collect, group, metrics, purge, report, export
+  collector/            # Python: collect, analyze (metrics + exports), report, purge
+  docs/export-schema.md # export.json contract
   ai/
     AGENTS.md
     prompts/_rules.md
@@ -156,8 +157,8 @@ ViewCurrent/
 | Milestone | Work | Acceptance criteria |
 |---|---|---|
 | **M0** (2–3 days) | Checks | ✅ `claude -p --safe-mode` excludes global CLAUDE.md. ✅ `codex exec --ephemeral` writes no session file. ✅ `.gitignore`. ✅ API key works. ✅ Shorts rule (duration + aspect) 100% on 100 hand-labelled videos. **M0 done.** |
-| **M1** (1–2 wk) | Collector, SQLite, purge, `run.bat`, `task.bat on/off` | ⏳ 7 days of US + VN data (day 1: 2026-12-01). ✅ quota <30% (1,654/3,000 on day 1). ✅ purge unit-tested. ✅ task toggles and runs hidden. Fixes during M1: search pagination per category × duration, oldest-first snapshots with 2 h minimum interval, language filter (`lang_match`), HTTP 429 → stop discovery only, per-item API errors skipped (>10 stops run), retries for transient network errors, failure-only Windows toast (`notify.ps1`, stderr in `out\last_run.log`), task time limit 1 h with killed-run detection (exit 3). |
-| **M2** (1–2 wk) | Niche discovery, windows, `report.html`, `export.md`/`.json` | Numbers match hand calculation on fixtures; Broad/Mixed/Spike labels; Shorts separate; `export.md` pasteable. |
+| **M1** (1–2 wk) | Collector, SQLite, purge, `run.bat`, `task.bat on/off` | ⏳ 7 days of US + VN data (day 1: 2026-12-01). ✅ quota <30% (1,654/3,000 on day 1). ✅ purge unit-tested. ✅ task toggles and runs hidden. Fixes during M1: search pagination per category × duration, oldest-first snapshots with 2 h minimum interval, language filter (`lang_match`), HTTP 429 → stop discovery only, per-item API errors skipped (>10 stops run), retries for transient network errors, failure-only Windows toast (`notify.ps1`, stderr in `out\last_run.log`), task time limit 1 h with killed-run detection (exit 3), task runs via `conhost.exe --headless` (no window; Windows Terminal ignores hidden windows). |
+| **M2** (1–2 wk) | Niche discovery, windows, `report.html`, `export.md`/`.json` | ✅ Numbers match hand calculation (fixture tests + 900/900 real window gains). ✅ Broad/Mixed/Spike labels. ✅ Shorts separate. ✅ `export.md` ≤15k chars. ✅ Data-health panel; "insufficient data" for unmeasured values. Changes during M2: `daily_unit_budget` 3,000 → 6,000 (quota target now <60%); snapshots skip `lang_match = 0`; niche needs ≥3 channels; `purge_json` per run; scheduled task passes `--scheduled` (silent), manual `run.bat` opens the report. **M2 done 2026-12-04.** |
 | **M3** (1–2 wk) | AI pipeline: prompts, `_rules.md`, runner, output checks, CLI switch, skill, `ai/AGENTS.md`, `plan.bat niches/build` | Stage 2 returns valid JSON for 3–5 niches; build runs 9, 3–8 in order; missing heading → retry; no transcripts saved; Codex switch works; skill passes `skill-inspector`, then inventory + AGENTS.md updated. |
 | **M4** (3–5 days) | Own channel tracking, `plan.bat replan` | New schedule reflects own-channel view gains and the note; 2→3/week ramp rule applied. |
 
@@ -173,6 +174,11 @@ Total ≈ 5–7 weeks.
 - `C:/Users/SonSiu/.agents/AGENTS.md` §7 replaced with the agreed two-table wording.
 
 ---
+
+### Working convention — one session per milestone
+- Each milestone runs in its own Claude Code session to keep context small.
+- A new session starts by reading `PLAN.md`, then `HANDOFF.md`.
+- When a milestone is done: update its row above, **overwrite `HANDOFF.md`** (current state, data facts, open issues, repo map, next milestone's scope, owners and acceptance criteria, working rules), give the user a commit message, then give a ready-to-paste **handoff prompt** for the next milestone's session.
 
 ## 6. Later
 - Stage 1: hardware scan + free-tier tool routing (AI web-searches current tiers, "checked on" date).

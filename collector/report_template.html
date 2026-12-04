@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ViewCurrent report</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+  --warn: #fbb315; --critical: #dc3c3d; --good: #0aac23; --up: #006c10;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+    --up: #53c556;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header, main { max-width: 1200px; margin: 0 auto; padding: 0 20px; }
+header { padding-top: 20px; }
+h1 { font-size: 20px; margin: 0 0 2px; }
+h2 { font-size: 16px; margin: 0 0 4px; }
+.sub { color: var(--ink-2); font-size: 13px; }
+.filters { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin: 14px 0 6px; position: sticky; top: 0; background: var(--page); padding: 8px 0; z-index: 5; }
+.seg { display: inline-flex; border: 1px solid var(--ring); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { border: 0; background: none; color: var(--ink-2); padding: 6px 12px; font: inherit; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); font-weight: 600; }
+.seg button:focus-visible, a:focus-visible, th button:focus-visible, svg:focus-visible, circle:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.flabel { color: var(--ink-2); font-size: 12px; margin-right: 6px; }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 16px 18px; margin: 14px 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid2 > .card { margin: 0; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 10px 0; }
+.tile .label { color: var(--ink-2); font-size: 12px; }
+.tile .value { font-size: 20px; font-weight: 600; }
+.tile .note { color: var(--ink-2); font-size: 12px; }
+.badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--ring); color: var(--ink); white-space: nowrap; }
+.badge .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.na { color: var(--ink-2); font-style: italic; white-space: nowrap; }
+td:first-child { min-width: 220px; }
+.empty { color: var(--ink-2); padding: 24px; text-align: center; border: 1px dashed var(--axis); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num { white-space: nowrap; }
+th { color: var(--ink-2); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--surface); }
+th button { all: unset; cursor: pointer; }
+th[aria-sort="ascending"] button::after { content: " ▲"; }
+th[aria-sort="descending"] button::after { content: " ▼"; }
+.scroll { max-height: 520px; overflow: auto; }
+a { color: var(--s1); }
+.bars { display: grid; grid-template-columns: minmax(140px, 38%) 1fr; gap: 6px 10px; align-items: center; }
+.bars .name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bars .track { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.bars .bar { height: 16px; background: var(--s1); border-radius: 0 4px 4px 0; min-width: 2px; }
+.bars .val { font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--ink-2); margin: 6px 0; }
+.legend .key { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 4px; }
+.legend .key.dot { width: 8px; height: 8px; border-radius: 50%; }
+svg text { fill: var(--ink-2); font-size: 11px; font-family: inherit; }
+svg text.end { fill: var(--ink); }
+#tip { position: fixed; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--ring); box-shadow: 0 4px 16px rgba(0,0,0,.12); border-radius: 8px; padding: 8px 10px; font-size: 12px; display: none; z-index: 10; max-width: 320px; }
+#tip .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+#tip .row { display: flex; gap: 6px; align-items: center; }
+#tip .lk { width: 12px; height: 2px; display: inline-block; }
+details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-top: 8px; }
+.warnline { display: flex; gap: 6px; align-items: baseline; }
+dl.defs { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; margin: 0; }
+dl.defs dt { font-weight: 600; }
+dl.defs dd { margin: 0; color: var(--ink-2); }
+footer { color: var(--ink-2); font-size: 12px; text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ViewCurrent</h1>
+  <div class="sub" id="meta"></div>
+  <div class="filters" role="toolbar" aria-label="Report filters">
+    <span><span class="flabel">Market</span><span class="seg" id="f-market"></span></span>
+    <span><span class="flabel">Format</span><span class="seg" id="f-kind"></span></span>
+    <span><span class="flabel">Window</span><span class="seg" id="f-window"></span></span>
+  </div>
+</header>
+<main>
+  <section class="card" id="health" aria-labelledby="h-health"></section>
+  <section class="card" id="windows" aria-labelledby="h-windows"></section>
+  <section class="card" id="niches" aria-labelledby="h-niches"></section>
+  <div class="grid2">
+    <section class="card" id="lines" aria-labelledby="h-lines"></section>
+    <section class="card" id="scatter" aria-labelledby="h-scatter"></section>
+  </div>
+  <div class="grid2">
+    <section class="card" id="formats"></section>
+    <section class="card" id="topics"></section>
+  </div>
+  <section class="card" id="keywords"></section>
+  <section class="card" id="videos" aria-labelledby="h-videos"></section>
+  <section class="card" id="defs"></section>
+</main>
+<footer>Personal use. View counts are YouTube's public numbers. "insufficient data" means the snapshots do not cover that window; nothing is estimated.</footer>
+<div id="tip" role="tooltip"></div>
+<script id="data" type="application/json">/*__EXPORT_JSON__*/</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const WINDOWS = ["24h", "7d", "30d"];
+const KINDS = [["long", "Long-form"], ["short", "Shorts (inferred)"]];
+const SHAPES = [["Broad", "var(--s1)"], ["Mixed", "var(--s2)"], ["Spike", "var(--s3)"]];
+const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)"];
+const state = { market: D.markets[0] && D.markets[0].id, kind: "long", window: "24h" };
+const NA = "insufficient data";
+
+// ---------- helpers (all data text goes through textContent) ----------
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null) continue;
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs, text) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+function compact(n) {
+  if (n == null) return null;
+  const a = Math.abs(n);
+  if (a >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, "") + "B";
+  if (a >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (a >= 1e4) return (n / 1e3).toFixed(0) + "K";
+  return Math.round(n).toLocaleString("en-US");
+}
+const full = n => n == null ? null : Math.round(n).toLocaleString("en-US");
+const pct = n => n == null ? null : (n * 100).toFixed(0) + "%";
+const signedPct = n => n == null ? null : (n >= 0 ? "+" : "") + (n * 100).toFixed(0) + "%";
+const hrs = n => n == null ? null : (n < 48 ? n.toFixed(1) + " h" : (n / 24).toFixed(1) + " d");
+function when(iso) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return d.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+const day = iso => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null;
+function val(text, title) { return text == null ? el("span", { class: "na", text: NA }) : el("span", { title }, text); }
+function empty(msg) { return el("div", { class: "empty", text: msg || "Insufficient data for this view yet." }); }
+function heading(id, title, sub) {
+  return sub ? [el("h2", { id, text: title }), el("div", { class: "sub", text: sub })] : [el("h2", { id, text: title })];
+}
+function shapeBadge(s) {
+  if (!s) return val(null);
+  const c = SHAPES.find(x => x[0] === s);
+  const dot = el("span", { class: "dot" }); dot.style.background = c ? c[1] : "var(--axis)";
+  return el("span", { class: "badge" }, dot, s);
+}
+const market = () => D.markets.find(m => m.id === state.market);
+const kindData = () => (market() && market().kinds[state.kind]) || { niches: [], formats: [], topics: [], keywords: [] };
+const gainOf = o => o && o.gain ? o.gain[state.window] : null;
+
+// ---------- tooltip ----------
+const tip = document.getElementById("tip");
+function showTip(rows, x, y) {
+  tip.replaceChildren(...rows);
+  tip.style.display = "block";
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.min(x + 14, innerWidth - r.width - 8) + "px";
+  tip.style.top = Math.max(8, y - r.height - 10) + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+function tipAt(target, rowsFn) {
+  target.addEventListener("pointermove", e => showTip(rowsFn(e), e.clientX, e.clientY));
+  target.addEventListener("pointerleave", hideTip);
+  target.addEventListener("focus", () => { const b = target.getBoundingClientRect(); showTip(rowsFn(null), b.right, b.top); });
+  target.addEventListener("blur", hideTip);
+}
+
+// ---------- sortable table ----------
+// cols: {key, label, num, get(row) -> sort value, cell(row) -> Node}
+function table(cols, rows, sortKey, desc = true) {
+  let key = sortKey, dir = desc ? -1 : 1;
+  const thead = el("thead"), tbody = el("tbody"), t = el("table", {}, thead, tbody);
+  function draw() {
+    const c = cols.find(c => c.key === key);
+    const sorted = rows.slice().sort((a, b) => {
+      const x = c.get(a), y = c.get(b);
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;          // nulls always last
+      if (y == null) return -1;
+      return (x < y ? -1 : x > y ? 1 : 0) * dir;
+    });
+    thead.replaceChildren(el("tr", {}, ...cols.map(c => {
+      const th = el("th", { class: c.num ? "num" : null, scope: "col",
+        "aria-sort": c.key === key ? (dir < 0 ? "descending" : "ascending") : "none" });
+      const b = el("button", { type: "button", text: c.label });
+      b.onclick = () => { if (key === c.key) dir = -dir; else { key = c.key; dir = c.num ? -1 : 1; } draw(); };
+      th.append(b); return th;
+    })));
+    tbody.replaceChildren(...sorted.map(r => el("tr", {}, ...cols.map(c => el("td", { class: c.num ? "num" : null }, c.cell(r))))));
+  }
+  draw();
+  return el("div", { class: "scroll" }, t);
+}
+
+// ---------- ranked bars (single series, slot 1) ----------
+function rankedBars(items, labelOf, n = 10) {
+  const rows = items.filter(i => gainOf(i) != null).sort((a, b) => gainOf(b) - gainOf(a)).slice(0, n);
+  if (!rows.length) return empty(`No ${state.window} gains measured yet — ${NA}.`);
+  const max = Math.max(...rows.map(gainOf), 1);
+  const box = el("div", { class: "bars" });
+  for (const r of rows) {
+    const bar = el("div", { class: "bar", tabindex: "0", "aria-label": `${labelOf(r)}: ${full(gainOf(r))} views gained` });
+    bar.style.width = Math.max(0.5, 100 * gainOf(r) / max) * 0.8 + "%";
+    tipAt(bar, () => [el("div", { class: "v", text: full(gainOf(r)) + " views gained" }), el("div", { text: labelOf(r) }),
+      el("div", { class: "sub", text: `${r.videos} videos · ${r.channels} channels · ${state.window}` })]);
+    box.append(el("div", { class: "name", title: labelOf(r), text: labelOf(r) }),
+      el("div", { class: "track" }, bar, el("span", { class: "val", text: compact(gainOf(r)) })));
+  }
+  return box;
+}
+
+// ---------- line chart: daily views gained, top niches ----------
+function lineChart(series) {
+  const dates = [...new Set(series.flatMap(s => s.points.map(p => p.date)))].sort();
+  if (dates.length < 2) return empty(`Needs at least 2 days of snapshots — ${NA}.`);
+  const W = 640, H = 260, L = 52, R = 16, T = 12, B = 26;
+  const maxY = Math.max(1, ...series.flatMap(s => s.points.map(p => p.gain)));
+  const ticks = niceTicks(maxY);
+  const top = ticks[ticks.length - 1];
+  const x = i => L + (W - L - R) * i / (dates.length - 1);
+  const y = v => T + (H - T - B) * (1 - v / top);
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", tabindex: "0",
+    "aria-label": "Daily views gained for the top niches; values in the table below" });
+  for (const t of ticks) {
+    svg.append(sv("line", { x1: L, x2: W - R, y1: y(t), y2: y(t), stroke: t === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1 }));
+    svg.append(sv("text", { x: L - 6, y: y(t) + 4, "text-anchor": "end" }, compact(t)));
+  }
+  const step = Math.ceil(dates.length / 7);
+  dates.forEach((d, i) => { if (i % step === 0 || i === dates.length - 1) svg.append(sv("text", { x: x(i), y: H - 6, "text-anchor": "middle" }, day(d + "T12:00:00Z"))); });
+  // view-count definition changes inside the range
+  for (const c of D.view_count_changes || []) {
+    const i = dates.indexOf(c.date);
+    if (i >= 0) { svg.append(sv("line", { x1: x(i), x2: x(i), y1: T, y2: H - B, stroke: "var(--ink-2)", "stroke-width": 1 })); svg.append(sv("text", { x: x(i) + 4, y: T + 10 }, "count change")); }
+  }
+  const byDate = series.map(s => Object.fromEntries(s.points.map(p => [p.date, p])));
+  series.forEach((s, k) => {
+    let d = "", pen = false;
+    dates.forEach((dt, i) => { const p = byDate[k][dt]; if (p) { d += (pen ? "L" : "M") + x(i) + "," + y(p.gain); pen = true; } else pen = false; });
+    svg.append(sv("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    const last = [...dates].reverse().find(dt => byDate[k][dt]);
+    if (last) svg.append(sv("circle", { cx: x(dates.indexOf(last)), cy: y(byDate[k][last].gain), r: 4, fill: s.color, stroke: "var(--surface)", "stroke-width": 2 }));
+  });
+  const cross = sv("line", { y1: T, y2: H - B, stroke: "var(--axis)", "stroke-width": 1, visibility: "hidden" });
+  svg.append(cross);
+  let idx = dates.length - 1;
+  const rowsAt = i => [el("div", { class: "sub", text: day(dates[i] + "T12:00:00Z") }), ...series.map((s, k) => {
+    const p = byDate[k][dates[i]], lk = el("span", { class: "lk" }); lk.style.background = s.color;
+    return el("div", { class: "row" }, lk, el("span", { class: "v", text: p ? full(p.gain) : NA }), el("span", { class: "sub", text: s.name }));
+  })];
+  const place = (i, cx, cy) => { idx = i; cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible"); showTip(rowsAt(i), cx, cy); };
+  svg.addEventListener("pointermove", e => {
+    const b = svg.getBoundingClientRect(), px = (e.clientX - b.left) * W / b.width;
+    place(Math.max(0, Math.min(dates.length - 1, Math.round((px - L) / (W - L - R) * (dates.length - 1)))), e.clientX, e.clientY);
+  });
+  svg.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+  svg.addEventListener("keydown", e => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault(); const i = Math.max(0, Math.min(dates.length - 1, idx + (e.key === "ArrowRight" ? 1 : -1)));
+    const b = svg.getBoundingClientRect(); place(i, b.left + x(i) * b.width / W, b.top + 20);
+  });
+  svg.addEventListener("blur", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+  const legend = el("div", { class: "legend" }, ...series.map(s => { const k = el("span", { class: "key" }); k.style.background = s.color; return el("span", {}, k, s.name); }));
+  const tcols = [{ key: "date", label: "Date", get: r => r.date, cell: r => r.date },
+    ...series.map((s, k) => ({ key: "s" + k, label: s.name, num: true, get: r => r["s" + k], cell: r => val(full(r["s" + k])) }))];
+  const trows = dates.map(dt => Object.assign({ date: dt }, ...series.map((s, k) => ({ ["s" + k]: byDate[k][dt] ? byDate[k][dt].gain : null }))));
+  return el("div", {}, legend, svg, el("details", {}, el("summary", { text: "Table view" }), table(tcols, trows, "date", false)));
+}
+function niceTicks(max) {
+  const raw = max / 4, mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
+  const s = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag;
+  const out = []; for (let v = 0; v <= max + s * 0.999; v += s) out.push(v);
+  return out;
+}
+
+// ---------- scatter: breakout channels × top-video share ----------
+function scatter(niches) {
+  const pts = niches.filter(n => n.top_video_share != null && n.breakout_channels != null && n.shape);
+  if (!pts.length) return empty(`Shape needs 7-day gains and breakouts — ${NA}.`);
+  const W = 520, H = 280, L = 44, R = 16, T = 12, B = 34;
+  const maxX = Math.max(5, ...pts.map(p => p.breakout_channels));
+  const x = v => L + (W - L - R) * v / maxX, y = v => T + (H - T - B) * (1 - v);
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "group", "aria-label": "Niches by breakout channels and top-video share" });
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    svg.append(sv("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1 }));
+    svg.append(sv("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, pct(v)));
+  }
+  for (const [v, t] of [[0.7, "Spike ≥ 70%"], [0.5, "Broad < 50% and ≥ 4 channels"]]) {
+    svg.append(sv("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--ink-2)", "stroke-width": 1, "stroke-opacity": 0.5 }));
+    svg.append(sv("text", { x: W - R, y: y(v) - 4, "text-anchor": "end" }, t));
+  }
+  svg.append(sv("line", { x1: x(4), x2: x(4), y1: T, y2: H - B, stroke: "var(--ink-2)", "stroke-width": 1, "stroke-opacity": 0.5 }));
+  const xs = niceTicks(maxX).filter(v => Number.isInteger(v) && v <= maxX);
+  for (const v of xs) svg.append(sv("text", { x: x(v), y: H - B + 14, "text-anchor": "middle" }, String(v)));
+  svg.append(sv("text", { x: (W + L) / 2, y: H - 4, "text-anchor": "middle" }, "Channels with breakouts"));
+  for (const p of pts) {
+    const color = (SHAPES.find(s => s[0] === p.shape) || [, "var(--axis)"])[1];
+    const g = sv("g", { tabindex: "0", role: "img", "aria-label": `${p.label}: ${p.shape}, ${p.breakout_channels} breakout channels, top video ${pct(p.top_video_share)} of gain` });
+    g.append(sv("circle", { cx: x(p.breakout_channels), cy: y(p.top_video_share), r: 12, fill: "transparent" }));
+    g.append(sv("circle", { cx: x(p.breakout_channels), cy: y(p.top_video_share), r: 5, fill: color, stroke: "var(--surface)", "stroke-width": 2 }));
+    tipAt(g, () => [el("div", { class: "v", text: `${p.shape} · top video ${pct(p.top_video_share)}` }), el("div", { text: p.label }),
+      el("div", { class: "sub", text: `${p.breakout_channels} channels with breakouts · ${compact(p.gain["7d"])} views (7d)` })]);
+    svg.append(g);
+  }
+  const legend = el("div", { class: "legend" }, ...SHAPES.map(([s, c]) => { const k = el("span", { class: "key dot" }); k.style.background = c; return el("span", {}, k, s); }));
+  return el("div", {}, legend, svg, el("div", { class: "sub", text: "Exact values are in the Niches table (Breakout ch., Top share, Shape)." }));
+}
+
+// ---------- sections ----------
+function renderMeta() {
+  document.getElementById("meta").textContent = `Generated ${when(D.generated_at)} · schema v${D.schema_version} · only videos in the market's language (unverified language flagged)`;
+}
+function segButtons(id, opts, key) {
+  const box = document.getElementById(id);
+  box.replaceChildren(...opts.map(([v, label]) => {
+    const b = el("button", { type: "button", "aria-pressed": String(state[key] === v), text: label });
+    b.onclick = () => { state[key] = v; render(); };
+    return b;
+  }));
+}
+function renderHealth() {
+  const h = D.health, sec = document.getElementById("health");
+  const runs = h.runs || [], last = runs[0];
+  const failed = last && (last.errors || !last.finished_at);
+  const today = (h.quota_days || []).slice().sort((a, b) => a.quota_day < b.quota_day ? 1 : -1)[0];
+  const m = market(), cov = m && m.coverage;
+  const tile = (label, value, note) => el("div", { class: "tile" }, el("div", { class: "label", text: label }),
+    el("div", { class: "value" }, value == null ? el("span", { class: "na", text: "none" }) : value), note ? el("div", { class: "note" }, note) : null);
+  const status = (ok, text) => { const d = el("span", { class: "dot" }); d.style.background = ok ? "var(--good)" : "var(--warn)";
+    return el("span", { class: "badge" }, d, (ok ? "✓ " : "⚠ ") + text); };
+  sec.replaceChildren(...heading("h-health", "Data health"),
+    el("div", { class: "tiles" },
+      tile("Last successful run", when(h.last_successful_run_at), last ? status(!failed, failed ? "last run had errors" : "last run OK") : null),
+      tile("Runs (30 days)", String(runs.length), `${(h.gaps || []).length} gaps over 6 h`),
+      tile("Units, latest quota day", today ? `${full(today.units)} / ${full(today.unit_budget)}` : null, today ? `${today.quota_day} · searches ${today.search_calls}/${today.search_budget}` : null),
+      tile(`Coverage, ${state.market}`, cov ? `${compact(cov.videos)} videos · ${full(cov.channels)} ch` : null,
+        cov ? status(!cov.low, cov.low ? "Low coverage: " + cov.reasons.join(", ") : `${pct(cov.good_snapshot_pct)} snapshotted in last 24 h`) : null)),
+    el("div", { class: "sub", text: "Search results favour big channels; small-creator niches may be under-represented." }),
+    el("details", {}, el("summary", { text: `Runs, gaps and purge log (${runs.length} runs)` }),
+      table([
+        { key: "id", label: "Run", num: true, get: r => r.id, cell: r => String(r.id) },
+        { key: "s", label: "Started", get: r => r.started_at, cell: r => when(r.started_at) },
+        { key: "u", label: "Units", num: true, get: r => r.units, cell: r => full(r.units) },
+        { key: "q", label: "Searches", num: true, get: r => r.search_calls, cell: r => String(r.search_calls) },
+        { key: "g", label: "Gap", get: r => r.gaps_note, cell: r => r.gaps_note || "" },
+        { key: "p", label: "Purged", get: r => r.purge ? Object.values(r.purge).reduce((a, b) => a + b, 0) : null,
+          cell: r => r.purge ? Object.entries(r.purge).filter(([, v]) => v).map(([k, v]) => `${v} ${k}`).join(", ") || "0" : val(null) },
+        { key: "e", label: "Errors", get: r => r.errors, cell: r => r.errors || "" }], runs, "id"),
+      (h.gaps || []).length ? el("div", { class: "sub", text: "Gaps: " + h.gaps.map(g => `${when(g.from)} → ${when(g.to)} (${g.hours.toFixed(1)} h)`).join(" · ") }) : null));
+}
+function renderWindows() {
+  const m = market(), sec = document.getElementById("windows");
+  if (!m) return sec.replaceChildren(empty("No market data."));
+  sec.replaceChildren(...heading("h-windows", "Time windows", "Each video's gain is measured between two real snapshots; the actual span is shown."),
+    table([
+      { key: "w", label: "Window", get: r => WINDOWS.indexOf(r.w), cell: r => r.w },
+      { key: "a", label: "Status", get: r => r.available ? 1 : 0, cell: r => r.available ? "available" : el("span", { class: "na", text: NA }) },
+      { key: "t", label: "Target ± tolerance", get: r => r.target_hours, cell: r => `${r.target_hours} h ± ${r.tolerance_hours} h` },
+      { key: "sp", label: "Actual span (min / median / max)", get: r => r.span_hours.median,
+        cell: r => r.span_hours.median == null ? val(null) : `${hrs(r.span_hours.min)} / ${hrs(r.span_hours.median)} / ${hrs(r.span_hours.max)}` },
+      { key: "m", label: "Videos measured", num: true, get: r => r.videos_measured, cell: r => full(r.videos_measured) },
+      { key: "i", label: "Insufficient", num: true, get: r => r.videos_insufficient, cell: r => full(r.videos_insufficient) },
+      { key: "c", label: "Count-rule change inside", get: r => r.crosses_change, cell: r => r.crosses_change ? "⚠ " + r.crosses_change : "—" }],
+      WINDOWS.map(w => Object.assign({ w }, m.windows[w])), "w", false));
+}
+function metricCols(nameCol) {
+  const w = state.window;
+  return [nameCol,
+    { key: "v", label: "Videos", num: true, get: r => r.videos, cell: r => full(r.videos) },
+    { key: "c", label: "Channels", num: true, get: r => r.channels, cell: r => full(r.channels) },
+    { key: "g", label: `Views gained (${w})`, num: true, get: gainOf, cell: r => val(full(gainOf(r))) },
+    { key: "wow", label: "Week over week", num: true, get: r => r.growth_wow, cell: r => val(signedPct(r.growth_wow)) },
+    { key: "b", label: "Breakouts", num: true, get: r => r.breakouts, cell: r => full(r.breakouts) },
+    { key: "bc", label: "Breakout ch.", num: true, get: r => r.breakout_channels, cell: r => full(r.breakout_channels) },
+    { key: "ne", label: "New-entrant brk.", num: true, get: r => r.new_entrant_breakouts, cell: r => full(r.new_entrant_breakouts) },
+    { key: "ts", label: "Top share", num: true, get: r => r.top_video_share, cell: r => val(pct(r.top_video_share)) },
+    { key: "s", label: "Shape", get: r => r.shape, cell: r => shapeBadge(r.shape) },
+    { key: "d", label: "Durability", num: true, get: r => r.durability, cell: r => val(compact(r.durability)) }];
+}
+function renderNiches() {
+  const k = kindData(), sec = document.getElementById("niches");
+  sec.replaceChildren(...heading("h-niches", `Top niches · ${state.window}`, "Clusters of shared title/tag phrases + YouTube topics. Ranked by views gained in the selected window."),
+    k.niches.length ? rankedBars(k.niches, n => n.label) : empty("No niches yet."),
+    k.niches.length ? el("details", { open: "" }, el("summary", { text: `All niches (${k.niches.length})` }),
+      table(metricCols({ key: "n", label: "Niche", get: r => r.label, cell: r => el("span", { title: (r.phrases || []).join(", "), text: r.label }) }), k.niches, "g")) : null);
+}
+function renderLines() {
+  const k = kindData(), sec = document.getElementById("lines");
+  const top = k.niches.slice(0, 4);
+  const today = D.generated_at.slice(0, 10); // the current UTC day is incomplete, so it is left out // export order is window-independent, so colors stay with the niche
+  sec.replaceChildren(...heading("h-lines", "Daily views gained · top niches", "Complete UTC days only. Each day = last snapshot of the day minus last of the day before, for videos with both; gaps are left open."),
+    top.length ? lineChart(top.map((n, i) => ({ name: n.label, color: SERIES[i], points: (n.daily || []).filter(p => p.date < today) }))) : empty());
+}
+function renderScatter() {
+  const sec = document.getElementById("scatter");
+  sec.replaceChildren(...heading("h-scatter", "Broad vs Spike · 7d", "Is a niche's growth spread across many channels, or carried by one video?"),
+    scatter(kindData().niches));
+}
+function renderSimple(id, title, items, nameCol, sub) {
+  const sec = document.getElementById(id);
+  sec.replaceChildren(...heading(null, `${title} · ${state.window}`, sub),
+    items.length ? rankedBars(items, nameCol.get, 8) : empty(),
+    items.length ? el("details", {}, el("summary", { text: `Table (${items.length})` }), table(metricCols(nameCol), items, "g")) : null);
+}
+function renderVideos() {
+  const m = market(), sec = document.getElementById("videos"), w = state.window;
+  const chans = Object.fromEntries((m ? m.channels : []).map(c => [c.id, c]));
+  const niches = Object.fromEntries(kindData().niches.map(n => [n.id, n.label]));
+  const vids = (m ? m.videos : []).filter(v => !!v.inferred_short === (state.kind === "short"));
+  sec.replaceChildren(...heading("h-videos", `Supporting videos · ${w}`, "Videos referenced by the lists above. Views are YouTube's numbers at the time shown."),
+    vids.length ? table([
+      { key: "t", label: "Video", get: r => r.title, cell: r => el("span", {},
+          el("a", { href: "https://www.youtube.com/watch?v=" + encodeURIComponent(r.id), target: "_blank", rel: "noopener noreferrer", text: r.title || r.id }),
+          r.breakout ? el("span", {}, " ", el("span", { class: "badge", text: r.new_entrant ? "breakout · new entrant" : "breakout" })) : null,
+          r.lang_unverified ? el("span", {}, " ", el("span", { class: "badge", title: "Language not yet checked", text: "lang unverified" })) : null) },
+      { key: "ch", label: "Channel", get: r => (chans[r.channel_id] || {}).title, cell: r => (chans[r.channel_id] || {}).title || r.channel_id },
+      { key: "n", label: "Niche", get: r => niches[r.niche_id], cell: r => niches[r.niche_id] || "—" },
+      { key: "p", label: "Published", get: r => r.published_at, cell: r => day(r.published_at) },
+      { key: "d", label: "Length", num: true, get: r => r.duration_s, cell: r => r.duration_s == null ? "" : `${Math.floor(r.duration_s / 60)}:${String(Math.round(r.duration_s % 60)).padStart(2, "0")}` },
+      { key: "v", label: "Views", num: true, get: r => r.views, cell: r => el("span", { title: "as of " + when(r.views_at), text: full(r.views) }) },
+      { key: "g", label: `Gained (${w})`, num: true, get: r => r.gain[w], cell: r => val(full(r.gain[w]), r.span_hours[w] != null ? "over " + hrs(r.span_hours[w]) : null) },
+      { key: "sp", label: "Span", num: true, get: r => r.span_hours[w], cell: r => val(hrs(r.span_hours[w])) },
+      { key: "ab", label: "Age", get: r => r.age_band, cell: r => r.age_band || "" },
+      { key: "sb", label: "Subs band", get: r => r.sub_band, cell: r => r.sub_band || "hidden" }], vids, "g") : empty());
+}
+function renderDefs() {
+  const sec = document.getElementById("defs"), d = D.definitions || {};
+  const items = Object.entries(d).filter(([k]) => k !== "labels");
+  sec.replaceChildren(el("h2", { text: "Definitions" }),
+    el("dl", { class: "defs" }, ...items.flatMap(([k, v]) => [el("dt", { text: k.replace(/_/g, " ") }), el("dd", { text: v })]),
+      ...Object.entries(d.labels || {}).flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })])),
+    el("h2", { text: "View-count rule changes", style: "margin-top:14px" }),
+    el("ul", {}, ...(D.view_count_changes || []).map(c => el("li", { text: `${c.date}: ${c.note}` }))));
+}
+function render() {
+  segButtons("f-market", D.markets.map(m => [m.id, m.id]), "market");
+  segButtons("f-kind", KINDS, "kind");
+  segButtons("f-window", WINDOWS.map(w => [w, w]), "window");
+  hideTip();
+  renderHealth(); renderWindows(); renderNiches(); renderLines(); renderScatter();
+  renderSimple("formats", "Formats", kindData().formats, { key: "n", label: "Format", get: r => r.label, cell: r => r.label });
+  renderSimple("topics", "Topics", kindData().topics, { key: "n", label: "Topic", get: r => r.topic, cell: r => r.topic }, "From YouTube topicDetails.");
+  renderSimple("keywords", "Keywords", kindData().keywords, { key: "n", label: "Phrase", get: r => r.phrase, cell: r => r.phrase }, "Candidate — title/tag phrases, not search volume.");
+  renderVideos(); renderDefs();
+}
+renderMeta(); render();
+</script>
+</body>
+</html>
