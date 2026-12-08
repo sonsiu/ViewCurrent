@@ -271,13 +271,13 @@ class CollectorTests(unittest.TestCase):
         ).fetchone()["search_calls"], 2)
         self.assertEqual(run.errors, ["search request failed after 2 attempts: TimeoutError"])
 
-    def insert_channel(self, channel_id, *, count=0, tracked=0, playlist=None, fetched=NOW):
+    def insert_channel(self, channel_id, *, count=0, tracked=0, playlist=None, fetched=NOW, country=None):
         with self.connection:
             self.connection.execute(
                 """INSERT INTO channel (id, seen_count, tracked, uploads_playlist_id,
-                                       market, first_seen, fetched_at)
-                   VALUES (?, ?, ?, ?, 'US', ?, ?)""",
-                (channel_id, count, tracked, playlist, db.timestamp(fetched), db.timestamp(fetched)),
+                                       market, first_seen, fetched_at, country)
+                   VALUES (?, ?, ?, ?, 'US', ?, ?, ?)""",
+                (channel_id, count, tracked, playlist, db.timestamp(fetched), db.timestamp(fetched), country),
             )
 
     def insert_video(self, video_id, *, channel_id="A", published=NOW, fetched=NOW):
@@ -393,7 +393,7 @@ class CollectorTests(unittest.TestCase):
         self.assertIn("YouTube quota exceeded: videos HTTP 429", run.errors)
 
     def test_discovery_budget_stop_continues_to_snapshot(self):
-        self.insert_channel("A", playlist="uploads-A")
+        self.insert_channel("A", playlist="uploads-A", country="US")
         self.insert_video("v")
         self.api.side_effect = [{"items": [video_item("v", "A")]}]
         with patch.object(collect.Collection, "discover", side_effect=collect.BudgetStop("test limit")):
@@ -494,6 +494,79 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual([tuple(row) for row in self.connection.execute(query)],
                          [("A", 2, 1), ("B", 2, 0), ("Z", 3, 1)])
         self.assertEqual(resources[-2:], ["videos", "channels"])
+
+    def test_country_refresh_updates_existing_channel(self):
+        self.insert_channel("A", tracked=1)
+        item = channel_item("A")
+        item["snippet"]["country"] = "IN"
+        self.api.side_effect = None
+        self.api.return_value = {"items": [item]}
+        run = collect.Collection(self.connection, self.config, lambda: NOW)
+        run.refresh_channels()
+        self.assertEqual(self.connection.execute("SELECT country FROM channel").fetchone()[0], "IN")
+        self.api.assert_called_once_with("channels", {"part": "snippet,statistics,contentDetails", "id": "A"},
+                                         before_retry=ANY)
+
+    def test_country_refresh_backfills_untracked_recent_channels_once_per_day(self):
+        for name in ("A", "B", "C", "D"):
+            self.insert_channel(name, playlist=f"uploads-{name}", country="US" if name == "B" else None)
+            published = NOW - timedelta(days=31) if name == "C" else NOW
+            self.insert_video(name.lower(), channel_id=name, published=published)
+
+        item = channel_item("A")
+        item["snippet"]["country"] = "IN"
+        self.api.side_effect = None
+        self.api.return_value = {"items": [item, channel_item("D")]}
+        collect.Collection(self.connection, self.config, lambda: NOW).refresh_channels()
+        collect.Collection(self.connection, self.config, lambda: NOW).refresh_channels()
+
+        self.api.assert_called_once_with("channels", {"part": "snippet,statistics,contentDetails", "id": "A,D"},
+                                         before_retry=ANY)
+        self.assertEqual([tuple(row) for row in self.connection.execute(
+            "SELECT id, country FROM channel ORDER BY id"
+        )], [("A", "IN"), ("B", "US"), ("C", None), ("D", None)])
+
+    def test_market_filter_applies_to_snapshots_promotion_and_uploads(self):
+        cases = (
+            ("A", "US", "Latin title", "IN", 1, False),
+            ("B", "US", "News हिंदी", None, 1, False),
+            ("C", "US", "Latin title", None, None, True),
+            ("D", "VN", "News हिंदी", "IN", 1, True),
+            ("E", "VN", "News हिंदी", None, 1, True),
+            ("F", "US", "Latin title", "CA", 0, False),
+        )
+        for name, market, title, country, language, _ in cases:
+            self.insert_channel(name, count=2, playlist=f"uploads-{name}")
+            self.insert_video(name.lower(), channel_id=name)
+            with self.connection:
+                self.connection.execute("UPDATE channel SET market = ?, country = ? WHERE id = ?",
+                                        (market, country, name))
+                self.connection.execute("UPDATE video SET market = ?, title = ?, lang_match = ? WHERE id = ?",
+                                        (market, title, language, name.lower()))
+        run = collect.Collection(self.connection, self.config, lambda: NOW)
+        run.promote_channels()
+        eligible = [name for name, *_, keep in cases if keep]
+        self.assertEqual([row[0] for row in self.connection.execute(
+            "SELECT id FROM channel WHERE tracked = 1 ORDER BY id"
+        )], eligible)
+
+        with self.connection:
+            self.connection.execute("UPDATE channel SET tracked = 1")
+
+        def respond(resource, params, *, before_retry):
+            if resource == "playlistItems":
+                return {"items": []}
+            if resource == "videos":
+                return {"items": [video_item(name, name.upper()) for name in params["id"].split(",")]}
+            self.fail(f"Unexpected resource {resource}")
+
+        self.api.side_effect = respond
+        run.uploads()
+        run.snapshot()
+        requests = [(request.args[0], request.args[1]) for request in self.api.call_args_list]
+        self.assertEqual([params["playlistId"] for resource, params in requests if resource == "playlistItems"],
+                         [f"uploads-{name}" for name in eligible])
+        self.assertEqual(requests[-1][1]["id"], ",".join(name.lower() for name in eligible))
 
     def test_upload_snapshot_refresh_order_and_daily_channel_limits(self):
         self.insert_channel("A", tracked=1, playlist="uploads-A")
@@ -608,7 +681,7 @@ class CollectorTests(unittest.TestCase):
         ).fetchone()[0])
 
     def test_snapshot_continues_after_a_non_quota_batch_error(self):
-        self.insert_channel("A", playlist="uploads-A")
+        self.insert_channel("A", playlist="uploads-A", country="US")
         for index in range(51):
             self.insert_video(f"v{index:02}")
         self.api.side_effect = [yt.APIError("videos HTTP 500", status=500),
@@ -657,7 +730,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_snapshot_skips_recent_videos_using_the_latest_snapshot(self):
         del self.config["min_snapshot_interval_hours"]
-        self.insert_channel("A", playlist="uploads-A")
+        self.insert_channel("A", playlist="uploads-A", country="US")
         for video in ("recent", "boundary", "due"):
             self.insert_video(video)
         self.insert_snapshot("recent", NOW - timedelta(days=1))
@@ -671,7 +744,7 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.api.call_args.args[1]["id"], "due")
 
     def test_language_metadata_and_future_snapshot_exclusion(self):
-        self.insert_channel("A", playlist="uploads-A")
+        self.insert_channel("A", playlist="uploads-A", country="US")
         languages = {
             "match": {"defaultAudioLanguage": "fr", "defaultLanguage": "EN-US"},
             "mismatch": {"defaultAudioLanguage": "vi-VN"},

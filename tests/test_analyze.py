@@ -96,6 +96,26 @@ class AnalyzeTests(unittest.TestCase):
         self.assertEqual(niche["videos"], 6)
         self.assertEqual(niche["topics"], ["Science"])
 
+    def test_market_country_filter_and_export_metadata(self):
+        for market in ("US", "VN"):
+            for name, title in (("listed", "Latin title"), ("indic", "News हिंदी"),
+                                ("latin", "Latin title"), ("known", "News हिंदी")):
+                self.video(f"{market}-{name}", age=1, snapshots=[(0, 50)], market=market, title=title)
+        self.connection.execute("UPDATE channel SET country = 'IN' WHERE id LIKE '%-listed'")
+        self.connection.execute("UPDATE channel SET country = 'CA' WHERE id LIKE '%-known'")
+        self.connection.commit()
+        config = {**CONFIG, "markets": [{**CONFIG["markets"][0], "exclude_channel_countries": ["IN"]},
+                                        CONFIG["markets"][1]]}
+        export = analyze.build_export(self.path, config, NOW)
+        self.assertEqual(export["schema_version"], 2)
+        self.assertEqual(export["filters"], {
+            "lang_match": [1, None], "exclude_channel_countries": {"US": ["IN"], "VN": []},
+            "exclude_indic_titles_when_country_unknown": True,
+        })
+        us, vn = export["markets"]
+        self.assertEqual({video["id"] for video in us["videos"]}, {"US-latin", "US-known"})
+        self.assertEqual(vn["coverage"]["videos"], 4)
+
     def test_breakouts_minimum_bucket_and_shapes(self):
         # 31 measured videos with gains 100 down to 70 give ceil(31/10)=4 breakouts
         # across 4 channels and total 2,635. The largest share is 100/2635.
@@ -257,6 +277,25 @@ class AnalyzeTests(unittest.TestCase):
 
 
 class MigrationTests(unittest.TestCase):
+    def test_old_channels_acquire_nullable_country(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "old.sqlite"
+            with sqlite3.connect(path) as connection:
+                connection.executescript(db.SCHEMA.replace(",\n    country TEXT", ""))
+                connection.execute(
+                    "INSERT INTO channel (id, market, first_seen, fetched_at) VALUES ('a', 'US', ?, ?)",
+                    (db.timestamp(NOW), db.timestamp(NOW)),
+                )
+            connection.close()
+            config = {**CONFIG, "markets": [{**CONFIG["markets"][0], "exclude_channel_countries": ["IN"]}]}
+            self.assertEqual(analyze.build_export(path, config, NOW)["schema_version"], 2)
+            connection = db.connect(path)
+            try:
+                self.assertEqual(tuple(connection.execute("SELECT id, country FROM channel").fetchone()),
+                                 ("a", None))
+            finally:
+                connection.close()
+
     def test_old_run_survives_purge_json_migration(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "old.sqlite"

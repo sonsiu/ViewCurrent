@@ -41,8 +41,9 @@ Facts verified against official documentation on 2026-12-01. **[unverified]** = 
 ### Local AI CLIs
 - `claude -p`: new session per call; `--no-session-persistence` saves no transcript; `--tools "WebSearch,WebFetch"` + `--disallowedTools "mcp__*"` limits tools; `--json-schema` + `--output-format json` validates output.
 - **M0 verified (Claude Code 2.1.332):** `--safe-mode` disables CLAUDE.md, skills, plugins, hooks, MCP servers and output styles while keeping subscription login. A test showed global rules present without it and absent with it; `--no-session-persistence` saved no transcript.
+- **M3 verified (live, 2026-12-08):** `--json-schema` rejects a `"$schema"` draft-2020-12 line (removed from the stage-2 schema); the answer comes back in the envelope's `structured_output`. Headless web tools need `--allowedTools "WebSearch,WebFetch"` as well as `--tools`. No transcript saved with `--no-session-persistence`. A small call showed `total_cost_usd` ~$0.08.
 - Whether scripted `claude -p` counts against subscription limits: **[unverified]**.
-- **M0 verified (codex-cli 0.172.0):** `codex exec --ephemeral --sandbox read-only --skip-git-repo-check -o <file>` saved no session file. Global `~/.codex/AGENTS.md` still loads (also with `--ignore-user-config`), but output-only prompts are answered directly — accepted. Avoid `--trust` (persists even with `--ephemeral`). Web search flag for `exec` **[unverified]**.
+- **M0 verified (codex-cli 0.172.0):** `codex exec --ephemeral --sandbox read-only --skip-git-repo-check -o <file>` saved no session file. Global `~/.codex/AGENTS.md` still loads (also with `--ignore-user-config`), but output-only prompts are answered directly — accepted. Avoid `--trust` (persists even with `--ephemeral`). Web search flag for `exec` **[unverified]**. M3: `--output-schema` works for stage 2; a live run created no session file.
 
 ---
 
@@ -61,6 +62,7 @@ Facts verified against official documentation on 2026-12-01. **[unverified]** = 
 - Channels recurring in results are tracked; their uploads checked daily via `playlistItems.list`.
 - Own channel added as a tracked channel (public stats only, no OAuth).
 - Known bias: search favours big channels → shown as a coverage label.
+- Off-market filter (M3): per market `exclude_channel_countries` (US: IN, PK, BD, NP, LK) on channel `snippet.country`; when country is unset, titles with Indic script (U+0900–U+0DFF) are excluded. Channels with no country and a recent video are re-requested once a day.
 
 ### Grouping
 - **Niche:** clusters of shared title/tag phrases (2–3 words; 2–4 syllables for Vietnamese) + YouTube `topicDetails`. Auto-label: top phrases + topic, e.g. "Science · black holes / space facts".
@@ -91,7 +93,7 @@ Facts verified against official documentation on 2026-12-01. **[unverified]** = 
 
 ### Commands
 - `plan.bat niches` → stage 2 → **you pick one niche**.
-- `plan.bat build <niche>` → stages in order: **9 → 3 → 4 → 5 → 6 → 7 → 8**.
+- `plan.bat build <niche>` → stages in order: **9 → 3 → 4 → 5 → 6 → 7 → 8**. `--only 9,6` re-runs chosen stages (same order). `--cli codex` switches CLI for one run.
 - `plan.bat replan "<note>"` → rebuilds the schedule from own-channel view gains + your note.
 
 Each stage = **one fresh CLI call**. Inputs are files (latest `export.md`, earlier stage outputs), never chat history. Outputs go to `runs/<date>/NN-stage.md`.
@@ -116,7 +118,7 @@ Each stage = **one fresh CLI call**. Inputs are files (latest `export.md`, earli
 - Measured numbers and video IDs go to `runs/<date>/evidence.md` (purged at 30 days). Stage files keep conclusions only and reference the evidence file. Re-running a stage rebuilds evidence from fresh data.
 
 ### CLI runner
-- Default **Claude**: `claude -p --safe-mode --tools "WebSearch,WebFetch" --disallowedTools "mcp__*" --no-session-persistence`, run from `ai/`. Stage 2 adds `--output-format json --json-schema`.
+- Default **Claude**: `claude -p --safe-mode --tools "WebSearch,WebFetch" --allowedTools "WebSearch,WebFetch" --disallowedTools "mcp__*" --no-session-persistence`, run from `ai/`, prompt on stdin (rules + stage + input files inlined). Stage 2 adds `--output-format json --json-schema`.
 - Switch to **Codex** in config: `codex exec --ephemeral --sandbox read-only --skip-git-repo-check -o <file>`.
 - The CLI only prints; the runner writes files.
 - Fallback if `--safe-mode` still loads global rules: `--bare` with an API key.
@@ -159,7 +161,7 @@ ViewCurrent/
 | **M0** (2–3 days) | Checks | ✅ `claude -p --safe-mode` excludes global CLAUDE.md. ✅ `codex exec --ephemeral` writes no session file. ✅ `.gitignore`. ✅ API key works. ✅ Shorts rule (duration + aspect) 100% on 100 hand-labelled videos. **M0 done.** |
 | **M1** (1–2 wk) | Collector, SQLite, purge, `run.bat`, `task.bat on/off` | ⏳ 7 days of US + VN data (day 1: 2026-12-01). ✅ quota <30% (1,654/3,000 on day 1). ✅ purge unit-tested. ✅ task toggles and runs hidden. Fixes during M1: search pagination per category × duration, oldest-first snapshots with 2 h minimum interval, language filter (`lang_match`), HTTP 429 → stop discovery only, per-item API errors skipped (>10 stops run), retries for transient network errors, failure-only Windows toast (`notify.ps1`, stderr in `out\last_run.log`), task time limit 1 h with killed-run detection (exit 3), task runs via `conhost.exe --headless` (no window; Windows Terminal ignores hidden windows). |
 | **M2** (1–2 wk) | Niche discovery, windows, `report.html`, `export.md`/`.json` | ✅ Numbers match hand calculation (fixture tests + 900/900 real window gains). ✅ Broad/Mixed/Spike labels. ✅ Shorts separate. ✅ `export.md` ≤15k chars. ✅ Data-health panel; "insufficient data" for unmeasured values. Changes during M2: `daily_unit_budget` 3,000 → 6,000 (quota target now <60%); snapshots skip `lang_match = 0`; niche needs ≥3 channels; `purge_json` per run; scheduled task passes `--scheduled` (silent), manual `run.bat` opens the report. **M2 done 2026-12-04.** |
-| **M3** (1–2 wk) | AI pipeline: prompts, `_rules.md`, runner, output checks, CLI switch, skill, `ai/AGENTS.md`, `plan.bat niches/build` | Stage 2 returns valid JSON for 3–5 niches; build runs 9, 3–8 in order; missing heading → retry; no transcripts saved; Codex switch works; skill passes `skill-inspector`, then inventory + AGENTS.md updated. |
+| **M3** (1–2 wk) | AI pipeline: prompts, `_rules.md`, runner, output checks, CLI switch, skill, `ai/AGENTS.md`, `plan.bat niches/build` | ✅ Stage 2 valid JSON live: Claude 5 niches, Codex 3. ✅ Live `build US-long-1059` ran 9, 3–8 in order, all headings first try; retry covered by offline tests. ✅ No transcripts (Claude and Codex checked). ✅ Codex switch (`--cli codex`). ✅ Skill APPROVE (SkillSpector 0/100), installed; inventory + AGENTS.md §7 updated. Changes during M3: off-market filter (issue 1), export schema v2, `$schema` line dropped from stage-2 schema, `--allowedTools` for web, `build --only`, CLI error text in failures, 60 offline tests. **M3 done 2026-12-08.** |
 | **M4** (3–5 days) | Own channel tracking, `plan.bat replan` | New schedule reflects own-channel view gains and the note; 2→3/week ramp rule applied. |
 
 Total ≈ 5–7 weeks.
@@ -169,7 +171,7 @@ Total ≈ 5–7 weeks.
 - **Claude:** `report.html` design and charts, prompt files, `_rules.md`, skill, `ai/AGENTS.md`.
 - **Contract first:** Claude defines `export.json` and stage-2 JSON schemas; Codex implements.
 
-### Tied changes (done in M3, after skill approval)
+### Tied changes (done in M3, after skill approval) ✅ 2026-12-08
 - `C:/Users/SonSiu/Documents/AI Skills/installed-skills.md`: split into **Global skills** (`Skill | Purpose | Apps`, current rows) and **Project skills** (`Skill | Purpose | Project | Apps`), first row `viewcurrent-analyze | Run ViewCurrent niche/launch analysis with fixed evidence rules. | ViewCurrent | Claude Code`.
 - `C:/Users/SonSiu/.agents/AGENTS.md` §7 replaced with the agreed two-table wording.
 
@@ -181,6 +183,7 @@ Total ≈ 5–7 weeks.
 - When a milestone is done: update its row above, **overwrite `HANDOFF.md`** (current state, data facts, open issues, repo map, next milestone's scope, owners and acceptance criteria, working rules), give the user a commit message, then give a ready-to-paste **handoff prompt** for the next milestone's session.
 
 ## 6. Later
+- Visual progress monitor for `plan.bat`: runner writes `runs/<date>/progress.json` per stage (state, attempt, times, error); a stepper page (or future app UI) reads it. Codex: progress file; Claude: page.
 - Stage 1: hardware scan + free-tier tool routing (AI web-searches current tiers, "checked on" date).
 - Alerts after each collection run (e.g. "niche turns Broad").
 - Trends API if alpha access covers YouTube Search.

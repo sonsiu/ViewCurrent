@@ -30,9 +30,10 @@ from unicodedata import normalize
 from urllib.parse import unquote, urlsplit
 
 if __package__:
-    from . import db
+    from . import db, scope
 else:
     import db
+    import scope
 
 
 HOUR = 3600
@@ -217,16 +218,19 @@ def measure(video, rows, last_finished):
             video.daily.append((day, views - previous))
 
 
-def load_videos(connection, languages, last_finished):
+def load_videos(connection, languages, last_finished, excluded_countries=None):
     videos = {}
     channels = {}
-    scope = "v.lang_match = 1 OR v.lang_match IS NULL"
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(channel)")}
+    predicate, params = scope.video_scope(
+        excluded_countries or {}, country="c.country" if "country" in columns else "NULL",
+    )
     for row in connection.execute(f"""
         SELECT v.*, c.title AS channel_title, c.subscriber_count, c.hidden_subs
         FROM video v LEFT JOIN channel c ON c.id = v.channel_id
-        WHERE {scope}
+        WHERE {predicate}
         ORDER BY v.id
-    """):
+    """, params):
         market = row["market"]
         if market not in languages:
             continue
@@ -258,9 +262,10 @@ def load_videos(connection, languages, last_finished):
     snapshots = connection.execute(f"""
         SELECT s.video_id, s.ts, s.views FROM snapshot s
         JOIN video v ON v.id = s.video_id
-        WHERE {scope}
+        LEFT JOIN channel c ON c.id = v.channel_id
+        WHERE {predicate}
         ORDER BY s.video_id, s.ts
-    """)
+    """, params)
     for video_id, rows in groupby(snapshots, key=lambda row: row[0]):
         if video_id in videos:
             measure(videos[video_id][1], list(rows), last_finished)
@@ -518,17 +523,22 @@ def analyze_market(market, language, videos, channels):
 def build_export(path, config, now=None):
     now = now if now is not None else datetime.now(UTC)
     languages = {market["id"]: market["relevanceLanguage"] for market in config["markets"]}
+    excluded_countries = scope.excluded_countries(config)
     with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as connection:
         connection.row_factory = sqlite3.Row
         connection.execute("BEGIN")
         health, last_finished = run_health(connection, config, now)
-        videos, channels = load_videos(connection, languages, last_finished)
+        videos, channels = load_videos(connection, languages, last_finished, excluded_countries)
 
     by_market = defaultdict(list)
     for market, video in videos:
         by_market[market].append(video)
     return {
-        "schema_version": 1, "generated_at": utc_text(now), "filters": {"lang_match": [1, None]},
+        "schema_version": 2, "generated_at": utc_text(now),
+        "filters": {
+            "lang_match": [1, None], "exclude_channel_countries": excluded_countries,
+            "exclude_indic_titles_when_country_unknown": True,
+        },
         "definitions": DEFINITIONS, "view_count_changes": CHANGES, "health": health,
         "markets": [
             analyze_market(market, language, by_market[market], channels)

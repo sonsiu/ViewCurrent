@@ -10,17 +10,19 @@ import sqlite3
 import sys
 
 if __package__:
-    from . import db, purge
+    from . import db, purge, scope
     from .yt import APIError, QuotaExceeded, api_get, duration_seconds, is_short
 else:
     import db
     import purge
+    import scope
     from yt import APIError, QuotaExceeded, api_get, duration_seconds, is_short
 
 
-SNAPSHOT_CANDIDATES = """FROM video WHERE published_at >= ?
-    AND NOT EXISTS (SELECT 1 FROM snapshot WHERE video_id = video.id AND ts >= ?)
-    AND (lang_match = 1 OR lang_match IS NULL)
+SNAPSHOT_CANDIDATES = """FROM video v LEFT JOIN channel c ON c.id = v.channel_id
+    WHERE v.published_at >= ?
+    AND NOT EXISTS (SELECT 1 FROM snapshot WHERE video_id = v.id AND ts >= ?)
+    AND {scope}
 """
 
 
@@ -73,6 +75,10 @@ class Collection:
         self.market_languages = {
             market["id"]: market["relevanceLanguage"].lower() for market in config["markets"]
         }
+        self.excluded_countries = scope.excluded_countries(config)
+        video_scope, params = scope.video_scope(self.excluded_countries)
+        self.snapshot_candidates = SNAPSHOT_CANDIDATES.format(scope=video_scope)
+        self.snapshot_params = (self.cutoff, self.snapshot_cutoff, *params)
         self.unit_budget = config["daily_unit_budget"]
         self.seen_channels = set()
         self.errors = []
@@ -304,26 +310,42 @@ class Collection:
             (json.dumps(state), self.day, market_id),
         )
 
+    def tracking_scope(self):
+        country_scope, country_params = scope.market_scope(
+            self.excluded_countries, market="c.market", country="c.country"
+        )
+        video_scope, video_params = scope.video_scope(self.excluded_countries)
+        recent = "v.channel_id = c.id AND v.market = c.market AND v.published_at >= ?"
+        # Channels without recent videos can still be checked for new uploads.
+        return f"""{country_scope} AND (
+            NOT EXISTS (SELECT 1 FROM video v WHERE {recent})
+            OR EXISTS (SELECT 1 FROM video v WHERE {recent} AND {video_scope})
+        )""", (*country_params, self.cutoff, self.cutoff, *video_params)
+
     def promote_channels(self):
+        tracking_scope, params = self.tracking_scope()
         with db.write_batch(self.connection):
             # A checked but untracked channel with no playlist had its uploads disabled.
             self.connection.execute(
-                """UPDATE channel SET tracked = 1 WHERE id IN (
-                       SELECT id FROM channel WHERE tracked = 0 AND seen_count >= ?
+                f"""UPDATE channel SET tracked = 1 WHERE id IN (
+                       SELECT id FROM channel c WHERE tracked = 0 AND seen_count >= ?
+                       AND {tracking_scope}
                        AND (uploads_playlist_id IS NOT NULL OR id NOT IN (
                            SELECT channel_id FROM channel_day WHERE uploads_checked = 1
                        ))
                        ORDER BY seen_count DESC, first_seen, id
                        LIMIT MAX(0, ? - (SELECT COUNT(*) FROM channel WHERE tracked = 1))
                    )""",
-                (self.config["track_after_seen"], self.config["max_tracked_channels"]),
+                (self.config["track_after_seen"], *params, self.config["max_tracked_channels"]),
             )
 
     def uploads(self):
+        tracking_scope, params = self.tracking_scope()
         channels = self.connection.execute(
-            """SELECT id, market, uploads_playlist_id FROM channel
-               WHERE tracked = 1 AND uploads_playlist_id IS NOT NULL
-               ORDER BY seen_count DESC, id"""
+            f"""SELECT id, market, uploads_playlist_id FROM channel c
+                WHERE tracked = 1 AND uploads_playlist_id IS NOT NULL AND {tracking_scope}
+                ORDER BY seen_count DESC, id""",
+            params,
         ).fetchall()
         for channel in channels:
             with self.batch():
@@ -334,7 +356,7 @@ class Collection:
                 if done and done["uploads_checked"]:
                     continue
                 videos = self.connection.execute(
-                    f"SELECT COUNT(*) {SNAPSHOT_CANDIDATES}", (self.cutoff, self.snapshot_cutoff)
+                    f"SELECT COUNT(*) {self.snapshot_candidates}", self.snapshot_params
                 ).fetchone()[0]
                 remaining = self.unit_budget - db.daily_usage(self.connection, self.day)["units"]
                 # One playlist page can add up to 50 IDs to the snapshot queue.
@@ -379,17 +401,17 @@ class Collection:
 
     def snapshot(self):
         videos = self.connection.execute(
-            f"""SELECT id, market {SNAPSHOT_CANDIDATES}
-                ORDER BY (SELECT MAX(ts) FROM snapshot WHERE video_id = video.id), id""",
-            (self.cutoff, self.snapshot_cutoff),
+            f"""SELECT v.id, v.market {self.snapshot_candidates}
+                ORDER BY (SELECT MAX(ts) FROM snapshot WHERE video_id = v.id), v.id""",
+            self.snapshot_params,
         ).fetchall()
         for candidates in batched(videos, 50):
             with self.batch():
                 # Another run may have snapshotted or removed a candidate since selection.
                 placeholders = ",".join("?" for _ in candidates)
                 eligible = {row[0] for row in self.connection.execute(
-                    f"SELECT id {SNAPSHOT_CANDIDATES} AND id IN ({placeholders})",
-                    (self.cutoff, self.snapshot_cutoff, *(video["id"] for video in candidates)),
+                    f"SELECT v.id {self.snapshot_candidates} AND v.id IN ({placeholders})",
+                    (*self.snapshot_params, *(video["id"] for video in candidates)),
                 )}
                 batch = [video for video in candidates if video["id"] in eligible]
                 if not batch:
@@ -459,7 +481,8 @@ class Collection:
 
     def refresh_channels(self):
         channels = self.connection.execute(
-            """SELECT id, market FROM channel WHERE tracked = 1 OR (uploads_playlist_id IS NULL
+            """SELECT id, market FROM channel WHERE tracked = 1
+               OR ((uploads_playlist_id IS NULL OR country IS NULL)
                    AND EXISTS (SELECT 1 FROM video WHERE channel_id = channel.id AND published_at >= ?))
                UNION ALL
                SELECT channel_id, MIN(market) FROM video
@@ -485,23 +508,24 @@ class Collection:
                 })
                 for item in response.get("items", []):
                     stats = item.get("statistics", {})
+                    snippet = item["snippet"]
                     playlist = item.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads")
                     self.connection.execute(
                         """INSERT INTO channel (
                                id, title, subscriber_count, hidden_subs, uploads_playlist_id,
-                               market, first_seen, fetched_at
-                           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                               market, first_seen, fetched_at, country
+                           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                            ON CONFLICT(id) DO UPDATE SET title = excluded.title,
                                subscriber_count = excluded.subscriber_count, hidden_subs = excluded.hidden_subs,
                                uploads_playlist_id = CASE WHEN channel.tracked = 0
                                    AND channel.uploads_playlist_id IS NULL AND EXISTS (
                                        SELECT 1 FROM channel_day WHERE channel_id = channel.id AND uploads_checked = 1
                                    ) THEN NULL ELSE excluded.uploads_playlist_id END,
-                               fetched_at = excluded.fetched_at""",
+                               fetched_at = excluded.fetched_at, country = excluded.country""",
                         (
-                            item["id"], item["snippet"].get("title"), stats.get("subscriberCount"),
+                            item["id"], snippet.get("title"), stats.get("subscriberCount"),
                             int(stats.get("hiddenSubscriberCount", False)), playlist,
-                            ids[item["id"]], self.ts, self.ts,
+                            ids[item["id"]], self.ts, self.ts, snippet.get("country"),
                         ),
                     )
                 self.connection.executemany(

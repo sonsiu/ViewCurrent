@@ -1,0 +1,86 @@
+{
+  "title": "ViewCurrent stage 2 - niche selection, v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "export_generated_at", "niches", "data_caveats", "evidence"],
+  "properties": {
+    "schema_version": { "type": "integer", "enum": [1] },
+    "export_generated_at": { "type": "string", "description": "generated_at copied from the export" },
+    "niches": { "type": "array", "minItems": 3, "maxItems": 5, "items": { "$ref": "#/$defs/niche" } },
+    "data_caveats": {
+      "type": "array", "maxItems": 6,
+      "items": { "type": "string", "maxLength": 200 },
+      "description": "Coverage, window maturity, view-count changes that limit these conclusions"
+    },
+    "evidence": { "type": "array", "minItems": 3, "items": { "$ref": "#/$defs/evidence" } }
+  },
+  "$defs": {
+    "niche": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["niche_id", "market", "kind", "label", "scores", "persona", "evidence_ids"],
+      "properties": {
+        "niche_id": { "type": "string", "pattern": "^(US|VN)-(short|long)-[0-9]+$" },
+        "market": { "type": "string", "enum": ["US", "VN"] },
+        "kind": { "type": "string", "enum": ["short", "long"] },
+        "label": { "type": "string", "maxLength": 120 },
+        "scores": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["demand", "breadth", "competition", "production_fit", "policy_risk", "monetization_potential"],
+          "properties": {
+            "demand":                 { "$ref": "#/$defs/score_measured" },
+            "breadth":                { "$ref": "#/$defs/score_measured" },
+            "competition":            { "$ref": "#/$defs/score_measured" },
+            "production_fit":         { "$ref": "#/$defs/score_not_measured" },
+            "policy_risk":            { "$ref": "#/$defs/score_not_measured" },
+            "monetization_potential": { "$ref": "#/$defs/score_not_measured" }
+          }
+        },
+        "persona": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["text", "label"],
+          "properties": {
+            "text": { "type": "string", "maxLength": 400 },
+            "label": { "type": "string", "enum": ["Not measured"] }
+          }
+        },
+        "evidence_ids": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^E[0-9]+$" } }
+      }
+    },
+    "score_measured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["score", "reason", "label"],
+      "properties": {
+        "score": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "reason": { "type": "string", "maxLength": 200 },
+        "label": { "type": "string", "enum": ["Measured"] }
+      }
+    },
+    "score_not_measured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["score", "reason", "label"],
+      "properties": {
+        "score": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "reason": { "type": "string", "maxLength": 200 },
+        "label": { "type": "string", "enum": ["Not measured"] }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "niche_id", "label", "claim", "value", "video_ids"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^E[0-9]+$" },
+        "niche_id": { "type": "string", "pattern": "^(US|VN)-(short|long)-[0-9]+$" },
+        "label": { "type": "string", "enum": ["Measured", "Candidate"] },
+        "claim": { "type": "string", "maxLength": 200 },
+        "value": { "type": "string", "maxLength": 120, "description": "Number or phrase exactly as in the input, with window and span" },
+        "video_ids": { "type": "array", "maxItems": 10, "items": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" } }
+      }
+    }
+  }
+}

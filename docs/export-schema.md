@@ -1,12 +1,13 @@
-# `out/export.json` — contract v1
+# `out/export.json` — contract v2
 
-Approved 2026-12-04. Read by `report.html`, `export.md` and the M3 AI pipeline. Nothing else reads the DB for reporting.
+Approved 2026-12-04. v2 (2026-12-04): off-market channel filter added to `filters`. Read by `report.html`, `export.md` and the M3 AI pipeline. Nothing else reads the DB for reporting.
 
 ## Rules
 - `null` = insufficient data. Never 0, never interpolated.
 - `views` is YouTube's number as fetched, unchanged.
 - Shorts (`kinds.short`) and long-form (`kinds.long`) are never mixed.
 - Videos with `lang_match = 1` and `lang_match IS NULL` are included; NULL ones carry `lang_unverified: true`. `lang_match = 0` is excluded.
+- Off-market filter: in a market with a non-empty `exclude_channel_countries`, videos are excluded when the channel's `snippet.country` is in that list, or when the country is unset and the title contains Indic script (U+0900–U+0DFF).
 - `videos` / `channels` per market hold only items referenced by an id elsewhere in that market.
 - Window keys are always `"24h"`, `"7d"`, `"30d"`.
 - Per market × kind: `niches` and `keywords` hold the top 100 by rank; `formats` and `topics` are complete. A niche needs ≥ 3 channels; smaller clusters leave their videos with `niche_id: null`.
@@ -15,9 +16,11 @@ Approved 2026-12-04. Read by `report.html`, `export.md` and the M3 AI pipeline. 
 ## Top level
 ```jsonc
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generated_at": "2026-12-04T03:00:00Z",            // UTC ISO 8601
-  "filters": { "lang_match": [1, null] },
+  "filters": { "lang_match": [1, null],
+               "exclude_channel_countries": { "US": ["IN", "PK", "BD", "NP", "LK"], "VN": [] },
+               "exclude_indic_titles_when_country_unknown": true },
   "definitions": { "views_gained": "…", "breakout": "…", "shape": "…", "durability": "…", "coverage": "…",
                    "labels": { "Measured": "…", "Candidate": "…", "Not measured": "…" } },
   "view_count_changes": [ { "date": "2025-03-31", "note": "Shorts count every start/replay" },
