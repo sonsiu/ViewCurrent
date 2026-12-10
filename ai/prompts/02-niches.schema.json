@@ -1,10 +1,10 @@
 {
-  "title": "ViewCurrent stage 2 - niche selection, v1",
+  "title": "ViewCurrent stage 2 - niche selection, v2",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "export_generated_at", "niches", "data_caveats", "evidence"],
   "properties": {
-    "schema_version": { "type": "integer", "enum": [1] },
+    "schema_version": { "type": "integer", "enum": [2] },
     "export_generated_at": { "type": "string", "description": "generated_at copied from the export" },
     "niches": { "type": "array", "minItems": 3, "maxItems": 5, "items": { "$ref": "#/$defs/niche" } },
     "data_caveats": {
@@ -18,12 +18,13 @@
     "niche": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["niche_id", "market", "kind", "label", "scores", "persona", "evidence_ids"],
+      "required": ["niche_id", "market", "kind", "label", "angle", "scores", "persona", "evidence_ids"],
       "properties": {
         "niche_id": { "type": "string", "pattern": "^(US|VN)-(short|long)-[0-9]+$" },
         "market": { "type": "string", "enum": ["US", "VN"] },
         "kind": { "type": "string", "enum": ["short", "long"] },
-        "label": { "type": "string", "maxLength": 120 },
+        "label": { "type": "string", "maxLength": 120, "description": "The niche label copied verbatim from the digest" },
+        "angle": { "type": "string", "maxLength": 160, "description": "Your one-line angle for this channel, Not measured" },
         "scores": {
           "type": "object",
           "additionalProperties": false,

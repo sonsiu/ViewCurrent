@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import ANY, call, patch
 
-from collector import db, plan, yt
+from collector import db, own_channel, plan, yt
 
 
 class PlanTests(unittest.TestCase):
@@ -42,14 +42,14 @@ class PlanTests(unittest.TestCase):
             self.export["markets"].append(entry)
         self.write_json(self.out / "export.json", self.export)
         self.result = {
-            "schema_version": 1, "export_generated_at": self.export["generated_at"], "niches": [],
+            "schema_version": 2, "export_generated_at": self.export["generated_at"], "niches": [],
             "data_caveats": ["Low coverage"], "evidence": [],
         }
         for index in range(3):
             niche_id = f"US-long-{index}"
             evidence_id = f"E{index + 1}"
             self.result["niches"].append({
-                "market": "US", "kind": "long", "niche_id": niche_id, "label": f"Niche {index}",
+                "market": "US", "kind": "long", "niche_id": niche_id, "label": niche_id, "angle": "Original explainers",
                 "scores": {name: {"score": 3, "reason": f"Because [{evidence_id}]", "label": label}
                            for name, label in zip(plan.SCORES, ["Measured"] * 3 + ["Not measured"] * 3)},
                 "persona": {"text": "Curious viewers", "label": "Not measured"}, "evidence_ids": [evidence_id],
@@ -84,6 +84,153 @@ class PlanTests(unittest.TestCase):
     def stage_markdown(self, stage):
         prompt = (self.prompts / f"{stage}.md").read_text(encoding="utf-8")
         return "\n\n".join(plan.prompt_block(prompt, "headings")) + "\n\nEvidence line\n"
+
+    def replan_input(self, name):
+        prompt = self.cli.call_args.kwargs["input"]
+        return prompt.split(f"=== FILE: {name} ===\n")[1].split("\n=== END FILE ===")[0]
+
+    def save_plan(self, directory=None):
+        directory = directory or self.directory
+        self.save_selection(directory)
+        (directory / "08-content-plan.md").write_text("Current plan", encoding="utf-8")
+        self.write_json(directory / "08-content-plan.json", {"niche_id": self.selection_id})
+        self.write_json(directory / "08-content-plan.json", {"niche_id": self.selection_id})
+
+    def test_replan_without_own_channel_or_export_retries_and_splits_evidence(self):
+        self.save_plan()
+        for name in ("export.json", "export.md"):
+            (self.out / name).unlink()
+        output = self.stage_markdown("10-replan")
+        self.cli.side_effect = [CompletedProcess([], 0, stdout="Invalid"), CompletedProcess([], 0, stdout=output)]
+        note = "  Keep Thursdays free.\nUse Mondays.  "
+        self.assertEqual(self.start("replan", note), 0, self.stderr.getvalue())
+        self.assertEqual(self.cli.call_count, 2)
+        self.assertEqual(self.replan_input("note.md"), note)
+        self.assertEqual(self.replan_input("current-plan.md"), "Current plan")
+        own = json.loads(self.replan_input("own-channel.json"))
+        self.assertEqual(own["status"], "not_configured")
+        self.assertIsNone(own["channel"])
+        self.assertEqual(own["weeks"], [])
+        self.assertEqual(own["videos"], [])
+        self.assertFalse(own["ramp"]["eligible"])
+        context = json.loads(self.replan_input("run.json"))
+        self.assertEqual(context, {"date": self.directory.name, "market": "US", "niche_id": self.selection_id,
+                                   "stage": 10, "based_on": f"runs/{self.directory.name}/08-content-plan.md"})
+        saved = (self.directory / "10-replan.md").read_text(encoding="utf-8")
+        self.assertIn("## Ramp facts\n\nValues are [Measured] and computed by the runner.\n\nnot_configured", saved)
+        self.assertNotIn("Evidence line", saved)
+        self.assertTrue(saved.endswith(plan.EVIDENCE_NOTE + "\n"))
+        self.assertIn("## 10-replan\n\nEvidence line", (self.directory / "evidence.md").read_text(encoding="utf-8"))
+        sidecar = json.loads((self.directory / "10-replan.json").read_text(encoding="utf-8"))
+        self.assertEqual(sidecar, {key: context[key] for key in ("niche_id", "market", "based_on")})
+        self.api.assert_not_called()
+
+    def test_replan_no_plan_or_empty_note_never_calls_cli(self):
+        self.assertEqual(self.start("replan", "Slow down"), 1)
+        self.assertIn("No content plan found. Run build first.", self.stderr.getvalue())
+        self.save_plan()
+        self.assertEqual(self.start("replan", " \n "), 1)
+        self.assertIn("note must not be empty", self.stderr.getvalue())
+        self.which.assert_not_called()
+        self.cli.assert_not_called()
+
+    def test_plan_in_force_uses_folder_date_then_replan_and_sidecar(self):
+        older = self.root / "runs" / "2026-01-01"
+        newer = self.root / "runs" / "2026-01-02"
+        self.save_plan(older)
+        (older / "10-replan.md").write_text("Revised", encoding="utf-8")
+        selection = {"niche_id": "VN-short-8", "market": "VN", "based_on": "older"}
+        self.write_json(older / "10-replan.json", selection)
+        path, chosen = plan.plan_in_force(self.root / "runs")
+        self.assertEqual(path, older / "10-replan.md")
+        self.assertEqual(chosen, selection)
+        self.cli.side_effect = None
+        self.cli.return_value = CompletedProcess([], 0, stdout=self.stage_markdown("10-replan"))
+        self.assertEqual(self.start("replan", "Slow down", "--cli", "claude"), 0)
+        self.assertEqual(json.loads(self.replan_input("run.json"))["niche_id"], "VN-short-8")
+        # Remove today's output so the next assertion compares just the fixtures.
+        (self.directory / "10-replan.md").unlink()
+        self.save_plan(newer)
+        self.assertEqual(plan.plan_in_force(self.root / "runs")[0], newer / "08-content-plan.md")
+
+    def test_label_mismatch_is_retried_then_fails(self):
+        self.result["niches"][0]["label"] = "Renamed"
+        self.cli.side_effect = [self.claude_result(), self.claude_result()]
+        self.assertEqual(self.start("niches"), 1)
+        self.assertEqual(self.cli.call_count, 2)
+        self.assertIn("Correction: label for US-long-0 must be copied verbatim from the digest",
+                      self.cli.call_args.kwargs["input"])
+
+    def test_replan_with_own_data_appends_measured_facts(self):
+        self.save_plan()
+        self.write_json(self.root / "config.json", {"own_channel": {"channel": "UCown", "market": "US"}})
+        connection = db.connect(self.root / "data" / "viewcurrent.sqlite")
+        connection.execute("INSERT INTO channel (id, market, first_seen, fetched_at, own) VALUES ('UCown', 'US', ?, ?, 1)",
+                           (db.timestamp(datetime.now(UTC)),) * 2)
+        connection.commit()
+        connection.close()
+        self.cli.side_effect = None
+        self.cli.return_value = CompletedProcess([], 0, stdout=self.stage_markdown("10-replan"))
+        self.assertEqual(self.start("replan", "Keep the cadence"), 0, self.stderr.getvalue())
+        saved = (self.directory / "10-replan.md").read_text(encoding="utf-8")
+        self.assertIn("| Week start | Complete | Long-form | Shorts |", saved)
+        self.assertIn("consecutive_weeks_at_2plus: 0\neligible: false", saved)
+
+    def test_build_records_selected_niche_for_replan(self):
+        self.save_selection()
+        for stage in plan.BUILD_STAGES[:-1]:
+            (self.directory / f"{stage}.md").write_text("Saved stage", encoding="utf-8")
+        self.cli.side_effect = None
+        self.cli.return_value = CompletedProcess([], 0, stdout=self.stage_markdown("08-content-plan"))
+        self.assertEqual(self.start("build", "US-long-2", "--only", "8"), 0, self.stderr.getvalue())
+        self.assertEqual(plan.plan_in_force(self.root / "runs")[1]["niche_id"], "US-long-2")
+
+    def test_replan_codex_with_configured_but_missing_channel(self):
+        self.save_plan()
+        self.write_json(self.root / "config.json", {"ai_cli": "claude", "own_channel": {"channel": "@own", "market": "US"}})
+
+        def respond(argv, **kwargs):
+            self.assertEqual(argv[0], "stub-codex")
+            self.assertNotIn("--output-schema", argv)
+            Path(argv[7]).write_text(self.stage_markdown("10-replan"), encoding="utf-8")
+            self.assertIn('"status": "not_found"', kwargs["input"])
+            return CompletedProcess(argv, 0)
+
+        self.cli.side_effect = respond
+        self.assertEqual(self.start("replan", "Slow down", "--cli", "codex"), 0, self.stderr.getvalue())
+        self.api.assert_not_called()
+
+    def test_replan_three_and_two_complete_weeks(self):
+        self.save_plan()
+        self.write_json(self.root / "config.json", {"own_channel": {"channel": "UCown", "market": "US"}})
+        now = datetime.now(UTC)
+        local = now.astimezone()
+        monday = (local - timedelta(days=local.weekday())).replace(hour=12, minute=0, second=0, microsecond=0)
+        connection = db.connect(self.root / "data" / "viewcurrent.sqlite")
+        self.addCleanup(connection.close)
+        connection.execute("INSERT INTO channel (id, market, first_seen, fetched_at, own) VALUES ('UCown', 'US', ?, ?, 1)",
+                           (db.timestamp(now), db.timestamp(now)))
+        for week in range(1, 4):
+            for day in (0, 3):
+                published = monday - timedelta(weeks=week) + timedelta(days=day)
+                connection.execute("INSERT INTO video (id, channel_id, market, published_at, fetched_at, is_short) "
+                                   "VALUES (?, 'UCown', 'US', ?, ?, 0)",
+                                   (f'w{week}-{day}', db.timestamp(published), db.timestamp(now)))
+        connection.commit()
+        self.cli.side_effect = None
+        self.cli.return_value = CompletedProcess([], 0, stdout=self.stage_markdown("10-replan"))
+        self.assertEqual(self.start("replan", "Keep the cadence"), 0, self.stderr.getvalue())
+        self.assertTrue(json.loads(self.replan_input("own-channel.json"))["ramp"]["eligible"])
+        self.assertIn("eligible: true", (self.directory / "10-replan.md").read_text(encoding="utf-8"))
+        connection.execute("UPDATE video SET is_short = 1 WHERE id = 'w3-0'")
+        connection.execute("UPDATE video SET is_short = NULL WHERE id = 'w3-3'")
+        connection.commit()
+        self.assertEqual(self.start("replan", "Keep the cadence"), 0, self.stderr.getvalue())
+        result = json.loads(self.replan_input("own-channel.json"))
+        self.assertFalse(result["ramp"]["eligible"])
+        self.assertEqual(result["ramp"]["consecutive_weeks_at_2plus"], 2)
+        self.assertEqual(result["weeks"][0]["long_uploads"], 0)
+        self.assertEqual(result["weeks"][0]["short_uploads"], 1)
 
     def test_niches_runs_claude_validates_and_splits_evidence(self):
         for field in ("structured_output", "result"):
@@ -122,7 +269,7 @@ class PlanTests(unittest.TestCase):
                 evidence = (self.directory / "evidence.md").read_text(encoding="utf-8")
                 self.assertEqual(evidence.count("## 02-niches"), 1)
                 self.assertIn("- E1 · Measured · Measured gain · 0 over 7d · US000000000", evidence)
-                self.assertIn("US-long-0 | Niche 0 | 3 | 3 | 3 | 3 | 3 | 3", self.stdout.getvalue())
+                self.assertIn("US-long-0 | US-long-0 | 3 | 3 | 3 | 3 | 3 | 3", self.stdout.getvalue())
 
     def test_bad_niche_is_retried_once_then_fails(self):
         self.result["niches"][0]["niche_id"] = "US-long-99"
@@ -141,6 +288,66 @@ class PlanTests(unittest.TestCase):
         self.cli.side_effect = [self.claude_result()]
         self.assertEqual(self.start("niches"), 0)
         self.assertFalse(failed.exists())
+
+    def test_label_mismatch_retried_then_fails(self):
+        self.result["niches"][0]["label"] = "Invented label"
+        self.cli.side_effect = [self.claude_result(), self.claude_result()]
+        self.assertEqual(self.start("niches"), 1)
+        self.assertEqual(self.cli.call_count, 2)
+        self.assertIn("label for US-long-0 must be copied verbatim from the digest",
+                      self.cli.call_args.kwargs["input"])
+
+    def test_replan_without_own_channel_or_export_and_retry(self):
+        self.save_selection(niches=[self.result["niches"][1]])
+        (self.directory / "08-content-plan.md").write_text("Original plan", encoding="utf-8")
+        for path in self.out.iterdir():
+            path.unlink()
+        self.cli.side_effect = [CompletedProcess([], 0, stdout="invalid"),
+                               CompletedProcess([], 0, stdout=self.stage_markdown("10-replan"))]
+        note = "  Move Thursday\nkeep the angle  "
+        self.assertEqual(self.start("replan", note), 0, self.stderr.getvalue())
+        self.assertEqual(self.cli.call_count, 2)
+        prompt = self.cli.call_args.kwargs["input"]
+        self.assertIn(f"=== FILE: note.md ===\n{note}\n=== END FILE ===", prompt)
+        self.assertIn('"status": "not_configured"', prompt)
+        self.assertIn('"niche_id": "US-long-1"', prompt)
+        output = (self.directory / "10-replan.md").read_text(encoding="utf-8")
+        self.assertIn("## Ramp facts\n\nValues are [Measured]", output)
+        self.assertIn("not_configured", output)
+        self.assertNotIn("Evidence line", output)
+        self.assertTrue(output.endswith(plan.EVIDENCE_NOTE + "\n"))
+        self.assertIn("## 10-replan\n\nEvidence line", (self.directory / "evidence.md").read_text(encoding="utf-8"))
+        metadata = json.loads((self.directory / "10-replan.json").read_text(encoding="utf-8"))
+        self.assertEqual(metadata, {"niche_id": "US-long-1", "market": "US",
+                                   "based_on": f"runs/{self.directory.name}/08-content-plan.md"})
+
+    def test_replan_requires_plan_and_nonempty_note_without_cli(self):
+        self.assertEqual(self.start("replan", "Change schedule"), 1)
+        self.assertIn("No content plan found. Run build first.", self.stderr.getvalue())
+        self.assertEqual(self.start("replan", " \n "), 1)
+        self.assertIn("note must not be empty", self.stderr.getvalue())
+        self.which.assert_not_called()
+        self.cli.assert_not_called()
+
+    def test_plan_in_force_order_and_ambiguous_selection(self):
+        self.save_selection()
+        content = self.directory / "08-content-plan.md"
+        content.write_text("Plan", encoding="utf-8")
+        with self.assertRaisesRegex(plan.PlanError, "Cannot determine niche_id/market"):
+            plan.plan_in_force(self.root / "runs")
+        self.write_json(content.with_suffix(".json"), {"niche_id": "US-long-2"})
+        path, selection = plan.plan_in_force(self.root / "runs")
+        self.assertEqual(path, content)
+        self.assertEqual(selection["niche_id"], "US-long-2")
+        replan = self.directory / "10-replan.md"
+        replan.write_text("Replan", encoding="utf-8")
+        self.write_json(replan.with_suffix(".json"), {"niche_id": "VN-long-1", "market": "VN", "based_on": "prior"})
+        self.assertEqual(plan.plan_in_force(self.root / "runs")[0], replan)
+        newer = self.directory.parent / (date.today() + timedelta(days=1)).isoformat()
+        self.save_selection(newer, [self.result["niches"][1]])
+        newest = newer / content.name
+        newest.write_text("Newest", encoding="utf-8")
+        self.assertEqual(plan.plan_in_force(self.root / "runs")[0], newest)
 
     def test_markdown_retry_and_evidence_replacement(self):
         self.save_selection()

@@ -1,60 +1,58 @@
-# HANDOFF — M3 → M4
+# HANDOFF — M4 → next
 
-Updated: 2026-12-08. Read `PLAN.md` first (design, constraints, milestones), then this file (current state + next steps). This file is overwritten at the end of every milestone.
+Updated: 2026-12-10. Read `PLAN.md` first (design, constraints, milestones), then this file (current state + next steps). This file is overwritten at the end of every milestone.
 
 ## Where things stand
 
-- **M0–M2 done.** **M3 done** 2026-12-08 (commit pending at handoff time).
-- Collector runs via the scheduled task "ViewCurrent Collector" (3-hourly after sign-in) or `run.bat [--no-search]`.
-- AI pipeline works live with Claude (default) and Codex (`--cli codex`).
+- **M0–M4 done.** M4 done 2026-12-10 (commit pending at handoff time). All planned milestones are complete; next work comes from PLAN §6 "Later" and the open issues below.
+- Collector: scheduled task "ViewCurrent Collector" (3-hourly after sign-in) or `run.bat [--no-search]`.
+- AI pipeline: `plan.bat niches | build <niche> [--only …] | replan "<note>"`, `--cli claude|codex`.
 
-## M3 results (live, 2026-12-08)
+## M4 results
 
 | Item | Result |
 |---|---|
-| `plan.bat niches` (Claude) | 5 US niches → `runs/2026-12-08/02-niches.json` |
-| `plan.bat niches --cli codex` | 3 niches, valid; output kept only in the session scratchpad (not in `runs/`) |
-| `plan.bat build US-long-1059` | All 7 stages, ~16 min, headings first try; stages 9 and 6 re-run with web (`--only 9,6`) |
-| Transcripts | none (Claude `--no-session-persistence`; Codex session count unchanged) |
-| Handle check (stage 5) | 6/10 "No channel found"; stage 7 recommends `@SandToServer` |
-| Tests | 60 offline: `python -m unittest discover -s tests` |
+| Own channel | Not created yet → `config.json` `"own_channel": null`. When it exists set `{"channel": "@handle" or "UC…", "market": "US"}`. |
+| Live `plan.bat replan` (Claude, 2026-12-10) | `runs/2026-12-10/10-replan.md`: launch slipped a week, idea 1 moved, 3/week request refused by the ramp rule, `## Ramp facts` = `not_configured`. |
+| Live `build US-long-1059 --only 7` (open issue 1 from M3) | **Not run**: niche IDs change with every export, so the ID is gone from today's export (see issue 1). |
+| Tests | 83 offline: `python -m unittest discover -s tests` (one unexplained error in 1 of 10 runs, not reproduced) |
 
-Off-market filter: 6,708/8,061 channels have a country; 1,207 IN channels excluded from US. A Punjabi-music niche (diaspora channels) remains; stage 2 skips music anyway.
+How replan works:
+- **Plan in force:** the newest `runs/<date>/10-replan.md` or `08-content-plan.md`; on the same date the replan wins.
+- **Niche ID and market:** read from the `10-replan.json` / `08-content-plan.json` sidecars.
+- **Sidecars:** `runs/2026-12-08/08-content-plan.json` was written by hand for the legacy build (US-long-1059). New builds write it themselves.
+- **`own-channel.json`:** built by `collector/own_channel.py`. It covers local Mon–Sun weeks; long-form means `is_short = 0`, and `is_short` NULL counts as neither. `consecutive_weeks_at_2plus` counts back from the last complete week; eligible means 3 or more.
 
-## Open issues carried into M4
+## Open issues
 
-1. `07-setup.md` for US-long-1059 was built before stages 9/6 were re-run with web; re-run `--only 7` if the setup checklist should reflect the fetched policy/licence pages.
-2. Stage 2 rewrites niche labels to its own angle (IDs stay correct). Tighten the prompt if export labels should be kept.
-3. Subscription cost of scripted `claude -p` still unverified (one small call reported ~$0.08 `total_cost_usd`; a full build is ~8 calls).
-4. Visual progress monitor for `plan.bat` agreed for later (PLAN §6): `runs/<date>/progress.json` (Codex) + stepper page (Claude).
-5. From M2: VN sample thin; `quota_days.unit_budget` shows today's value for past days; purge counts only from M2 on.
+1. **Niche IDs are not stable across exports** (index-based in `analyze.niche_groups`/`analyze_kind`). `build <id>` only works against the export from its niche run's day, so `--only 7` (stale `07-setup.md` from M3) cannot be re-run without `plan.bat niches` again. Options: stable IDs from the seed (topic + phrase), or store `niche.json` in the run folder at build time.
+2. Own-channel flag sticks: setting `own_channel` back to null leaves `channel.own = 1` (still excluded from exports).
+3. Replan was only checked live with no own channel; gains/ramp with real uploads are covered by offline tests only. Re-check after the channel's first 3 weeks.
+4. Claude CLI is now 2.1.341 (M0 verified `--safe-mode` on 2.1.332); re-verify that global rules stay excluded. The CLI login expired once in M4 — `claude auth status` must show `loggedIn: true` before live runs.
+5. Subscription cost of scripted `claude -p` still unverified.
+6. Visual progress monitor for `plan.bat` (PLAN §6): `runs/<date>/progress.json` (Codex) + stepper page (Claude).
+7. From M2: VN sample thin; `quota_days.unit_budget` shows today's value for past days; purge counts only from M2 on.
 
 ## Repo map
 
 | Path | What |
 |---|---|
-| `collector/yt.py`, `db.py`, `collect.py`, `purge.py` | Collector; `channel.country` (M3) |
-| `collector/scope.py` | Shared lang + off-market SQL filter (M3) |
-| `collector/analyze.py`, `report.py`, `report_template.html` | Export v2 + offline report |
-| `collector/plan.py` | AI runner: prompt assembly, CLI calls, checks + retry, evidence split, handle check, `--only`, `--cli` |
-| `ai/prompts/_rules.md`, `NN-*.md`, `02-niches.schema.json` | Prompt contract (Claude owns); `inputs`/`headings` blocks are read by the runner |
-| `ai/AGENTS.md` | Rules for Codex runs in `ai/` |
-| `.claude/skills/viewcurrent-analyze/SKILL.md` | Interactive skill (read-only by default) |
-| `docs/export-schema.md` | `export.json` contract **v2** |
+| `collector/yt.py`, `db.py`, `collect.py`, `purge.py` | Collector; `channel.own` (M4), own-channel handle resolution |
+| `collector/scope.py` | Shared lang + off-market SQL filter; own channel bypasses it |
+| `collector/analyze.py`, `report.py`, `report_template.html` | Export v2 + offline report (own channel excluded) |
+| `collector/plan.py` | AI runner: niches / build / replan, checks + retry, evidence split, handle check, label check |
+| `collector/own_channel.py` | `own-channel.json` + `## Ramp facts` (M4) |
+| `ai/prompts/_rules.md`, `NN-*.md`, `02-niches.schema.json` (v2) | Prompt contract (Claude owns); `10-replan.md` (M4) |
+| `ai/AGENTS.md`, `.claude/skills/viewcurrent-analyze/SKILL.md` | Codex rules, interactive skill |
+| `docs/export-schema.md` | `export.json` contract v2 |
 | `run.bat`, `task.bat`, `plan.bat` | Entry points |
-| `tests/` | `test_collector.py`, `test_analyze.py`, `test_report.py`, `test_run_batch.py`, `test_plan.py` |
+| `tests/` | collector, analyze, report, run batch, plan, own channel |
 
-## M4 scope (from PLAN.md §3, §5)
+## Suggested next scope (user to choose)
 
-Own-channel tracking + `plan.bat replan "<note>"`.
-
-**Acceptance:** new schedule reflects own-channel view gains and the note; 2→3/week ramp rule applied.
-
-**Suggested order and owners:**
-1. **Claude** — ask the user for the own channel (ID/handle; channel may not exist yet → define behaviour). Propose the replan contract: inputs (`08-content-plan.md`, own-channel gains, note, upload history), output headings, ramp-rule check. Get approval.
-2. **Codex** — own channel added as a tracked channel (public stats only, no OAuth), own-channel slice for the runner, `replan` command (`runs/<date>/10-replan.md` or agreed name), ramp-rule facts computed in code (weeks held at 2/week) rather than by the AI. Offline tests with stub CLI.
-3. **Claude** — `ai/prompts/10-replan.md`; review Codex diff.
-4. Live check: one `plan.bat replan` run (ask first — uses subscription).
+- Issue 1 (stable niche IDs): Codex. Claude defines the ID rule first.
+- Issue 4 re-check of `--safe-mode` on the current CLI (read-only test, like M0).
+- Progress monitor (issue 6): Codex writes `progress.json`; Claude builds the page.
 
 ## Working rules (from the user's global instructions)
 
@@ -65,4 +63,4 @@ Own-channel tracking + `plan.bat replan "<note>"`.
 - Never print the API key. Never commit `.env`, `data/`, `out/`, `runs/`.
 - Live API calls cost quota: search 100/day (resets midnight PT = 15:00 Vietnam time); use `run.bat --no-search` for manual runs.
 - User commits themselves; give a short commit message when work is done.
-- At the end of M4: overwrite this file and give the user a handoff prompt (PLAN.md → Working convention).
+- At the end of a milestone: overwrite this file and give the user a handoff prompt (PLAN.md → Working convention).

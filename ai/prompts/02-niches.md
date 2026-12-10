@@ -35,5 +35,6 @@ Two or three sentences on who probably watches, labelled `Not measured`.
 ## Output
 Return JSON only, matching `02-niches.schema.json`:
 - Copy `export_generated_at` from the digest.
+- Copy each niche's `label` verbatim from the digest; the runner rejects any other text. Put your own framing in `angle`: one line, no numbers or video IDs, Not measured.
 - List the caveats that limit these conclusions in `data_caveats` (window maturity, coverage, view-count changes, search bias).
 - Put every number and video ID you rely on in `evidence`, with values copied exactly and the window named.

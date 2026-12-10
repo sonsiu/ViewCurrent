@@ -76,7 +76,7 @@ class Collection:
             market["id"]: market["relevanceLanguage"].lower() for market in config["markets"]
         }
         self.excluded_countries = scope.excluded_countries(config)
-        video_scope, params = scope.video_scope(self.excluded_countries)
+        video_scope, params = scope.video_scope(self.excluded_countries, own="c.own")
         self.snapshot_candidates = SNAPSHOT_CANDIDATES.format(scope=video_scope)
         self.snapshot_params = (self.cutoff, self.snapshot_cutoff, *params)
         self.unit_budget = config["daily_unit_budget"]
@@ -187,6 +187,28 @@ class Collection:
             (video_id, channel_id, market, published_at, self.ts),
         ).rowcount
         self.markets[market]["new_videos"] += inserted
+
+    def track_own_channel(self):
+        """Resolve the configured handle once per run, charging the normal quota."""
+        own = self.config.get("own_channel")
+        if own is None:
+            return
+        with self.batch():
+            channel_id = own["channel"]
+            if not channel_id.startswith("UC"):
+                response = self.request("channels", {"part": "id", "forHandle": channel_id})
+                items = response.get("items", [])
+                if not items:
+                    self.errors.append(f"Own channel not found: {channel_id}")
+                    return
+                channel_id = items[0]["id"]
+            self.connection.execute("UPDATE channel SET own = 0 WHERE id <> ?", (channel_id,))
+            self.connection.execute(
+                """INSERT INTO channel (id, market, first_seen, fetched_at, own, tracked)
+                   VALUES (?, ?, ?, ?, 1, 1) ON CONFLICT(id) DO UPDATE
+                   SET own = 1, tracked = 1, market = excluded.market""",
+                (channel_id, own["market"], self.ts, self.ts),
+            )
 
     def discover(self):
         published_after = db.timestamp(self.started - timedelta(days=7))
@@ -314,13 +336,13 @@ class Collection:
         country_scope, country_params = scope.market_scope(
             self.excluded_countries, market="c.market", country="c.country"
         )
-        video_scope, video_params = scope.video_scope(self.excluded_countries)
+        video_scope, video_params = scope.video_scope(self.excluded_countries, own="c.own")
         recent = "v.channel_id = c.id AND v.market = c.market AND v.published_at >= ?"
         # Channels without recent videos can still be checked for new uploads.
-        return f"""{country_scope} AND (
+        return f"""(c.own = 1 OR ({country_scope} AND (
             NOT EXISTS (SELECT 1 FROM video v WHERE {recent})
             OR EXISTS (SELECT 1 FROM video v WHERE {recent} AND {video_scope})
-        )""", (*country_params, self.cutoff, self.cutoff, *video_params)
+        )))""", (*country_params, self.cutoff, self.cutoff, *video_params)
 
     def promote_channels(self):
         tracking_scope, params = self.tracking_scope()
@@ -328,13 +350,13 @@ class Collection:
             # A checked but untracked channel with no playlist had its uploads disabled.
             self.connection.execute(
                 f"""UPDATE channel SET tracked = 1 WHERE id IN (
-                       SELECT id FROM channel c WHERE tracked = 0 AND seen_count >= ?
+                       SELECT id FROM channel c WHERE own = 0 AND tracked = 0 AND seen_count >= ?
                        AND {tracking_scope}
                        AND (uploads_playlist_id IS NOT NULL OR id NOT IN (
                            SELECT channel_id FROM channel_day WHERE uploads_checked = 1
                        ))
                        ORDER BY seen_count DESC, first_seen, id
-                       LIMIT MAX(0, ? - (SELECT COUNT(*) FROM channel WHERE tracked = 1))
+                       LIMIT MAX(0, ? - (SELECT COUNT(*) FROM channel WHERE tracked = 1 AND own = 0))
                    )""",
                 (self.config["track_after_seen"], *params, self.config["max_tracked_channels"]),
             )
@@ -537,6 +559,9 @@ class Collection:
     def run(self, *, no_search, root):
         exit_code = 0
         try:
+            self.track_own_channel()
+            if self.config.get("own_channel") is not None:
+                self.refresh_channels()
             if not no_search:
                 try:
                     self.discover()

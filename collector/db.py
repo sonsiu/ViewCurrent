@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS channel (
     seen_count INTEGER NOT NULL DEFAULT 0,
     tracked INTEGER NOT NULL DEFAULT 0,
     fetched_at TEXT NOT NULL,
-    country TEXT
+    country TEXT,
+    own INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS video (
     id TEXT PRIMARY KEY,
@@ -105,7 +106,7 @@ def connect(path=DB_PATH):
         connection.executescript(SCHEMA)
         with write_batch(connection):
             migrations = {
-                "channel": {"country": "TEXT"},
+                "channel": {"country": "TEXT", "own": "INTEGER NOT NULL DEFAULT 0"},
                 "market_day": {"search_state_json": "TEXT NOT NULL DEFAULT '{}'"},
                 "collection_run": {
                     "search_exhausted": "INTEGER NOT NULL DEFAULT 0",

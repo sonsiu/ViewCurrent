@@ -21,6 +21,6 @@ def market_scope(countries, *, market, country, title="NULL"):
     return " AND ".join(clauses) or "1", tuple(params)
 
 
-def video_scope(countries, *, country="c.country"):
+def video_scope(countries, *, country="c.country", own="0"):
     sql, params = market_scope(countries, market="v.market", country=country, title="v.title")
-    return f"(v.lang_match = 1 OR v.lang_match IS NULL) AND {sql}", params
+    return f"({own} = 1 OR ((v.lang_match = 1 OR v.lang_match IS NULL) AND {sql}))", params

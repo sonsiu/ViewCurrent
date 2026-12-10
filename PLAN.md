@@ -94,7 +94,7 @@ Facts verified against official documentation on 2026-12-01. **[unverified]** = 
 ### Commands
 - `plan.bat niches` → stage 2 → **you pick one niche**.
 - `plan.bat build <niche>` → stages in order: **9 → 3 → 4 → 5 → 6 → 7 → 8**. `--only 9,6` re-runs chosen stages (same order). `--cli codex` switches CLI for one run.
-- `plan.bat replan "<note>"` → rebuilds the schedule from own-channel view gains + your note.
+- `plan.bat replan "<note>"` → rebuilds the schedule from the plan in force (newest `10-replan.md` or `08-content-plan.md`), own-channel view gains (computed in code) and your note. The note can slow the cadence but not skip the ramp rule.
 
 Each stage = **one fresh CLI call**. Inputs are files (latest `export.md`, earlier stage outputs), never chat history. Outputs go to `runs/<date>/NN-stage.md`.
 
@@ -109,6 +109,7 @@ Each stage = **one fresh CLI call**. Inputs are files (latest `export.md`, earli
 | 6 | Visual system | Palette, typography, motion rules, reusable scene components, one reusable character component/3D model; library licenses (three.js, HyperFrames, Remotion) with "checked on" date. |
 | 7 | Channel setup | Settings checklist + paste-ready text. |
 | 8 | Content plan | 30 ideas; 8–12-week schedule starting at **2 long-form/week** (Mon/Thu) with Shorts in between; step to **3/week** (Mon/Wed/Fri, ~48 h apart) after holding 2/week for 3 weeks. Every video includes time for you to edit the script and add your own angle. |
+| 10 | Replan | What changed, own-channel results, next 8 weeks, ramp rule; runner appends `## Ramp facts` (code-computed). |
 | 1 | Machine scan + tool routing | **Deferred.** |
 
 ### Evidence and output contract (`ai/prompts/_rules.md`)
@@ -162,7 +163,7 @@ ViewCurrent/
 | **M1** (1–2 wk) | Collector, SQLite, purge, `run.bat`, `task.bat on/off` | ⏳ 7 days of US + VN data (day 1: 2026-12-01). ✅ quota <30% (1,654/3,000 on day 1). ✅ purge unit-tested. ✅ task toggles and runs hidden. Fixes during M1: search pagination per category × duration, oldest-first snapshots with 2 h minimum interval, language filter (`lang_match`), HTTP 429 → stop discovery only, per-item API errors skipped (>10 stops run), retries for transient network errors, failure-only Windows toast (`notify.ps1`, stderr in `out\last_run.log`), task time limit 1 h with killed-run detection (exit 3), task runs via `conhost.exe --headless` (no window; Windows Terminal ignores hidden windows). |
 | **M2** (1–2 wk) | Niche discovery, windows, `report.html`, `export.md`/`.json` | ✅ Numbers match hand calculation (fixture tests + 900/900 real window gains). ✅ Broad/Mixed/Spike labels. ✅ Shorts separate. ✅ `export.md` ≤15k chars. ✅ Data-health panel; "insufficient data" for unmeasured values. Changes during M2: `daily_unit_budget` 3,000 → 6,000 (quota target now <60%); snapshots skip `lang_match = 0`; niche needs ≥3 channels; `purge_json` per run; scheduled task passes `--scheduled` (silent), manual `run.bat` opens the report. **M2 done 2026-12-04.** |
 | **M3** (1–2 wk) | AI pipeline: prompts, `_rules.md`, runner, output checks, CLI switch, skill, `ai/AGENTS.md`, `plan.bat niches/build` | ✅ Stage 2 valid JSON live: Claude 5 niches, Codex 3. ✅ Live `build US-long-1059` ran 9, 3–8 in order, all headings first try; retry covered by offline tests. ✅ No transcripts (Claude and Codex checked). ✅ Codex switch (`--cli codex`). ✅ Skill APPROVE (SkillSpector 0/100), installed; inventory + AGENTS.md §7 updated. Changes during M3: off-market filter (issue 1), export schema v2, `$schema` line dropped from stage-2 schema, `--allowedTools` for web, `build --only`, CLI error text in failures, 60 offline tests. **M3 done 2026-12-08.** |
-| **M4** (3–5 days) | Own channel tracking, `plan.bat replan` | New schedule reflects own-channel view gains and the note; 2→3/week ramp rule applied. |
+| **M4** (3–5 days) | Own channel tracking, `plan.bat replan` | ✅ Live replan (Claude, no own channel yet): note applied, 3/week request refused by ramp rule, code-built `## Ramp facts` appended. ✅ Own-channel gains + ramp counting covered by offline tests (83 total). Changes during M4: `config.own_channel` (`{channel, market}` or null), `channel.own` flag (bypasses cap/off-market/lang filters, excluded from exports/report), handle resolved each run (1 unit), `own-channel.json` computed in code (local Mon–Sun weeks, ramp eligibility), `10-replan.md` + `10-replan.json` sidecar, stage 8 writes `08-content-plan.json` (niche ID), replan needs no export; stage-2 schema v2 (`angle`, label verbatim and checked). **M4 done 2026-12-10.** |
 
 Total ≈ 5–7 weeks.
 

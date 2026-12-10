@@ -225,6 +225,8 @@ def load_videos(connection, languages, last_finished, excluded_countries=None):
     predicate, params = scope.video_scope(
         excluded_countries or {}, country="c.country" if "country" in columns else "NULL",
     )
+    if "own" in columns:
+        predicate += " AND COALESCE(c.own, 0) = 0"
     for row in connection.execute(f"""
         SELECT v.*, c.title AS channel_title, c.subscriber_count, c.hidden_subs
         FROM video v LEFT JOIN channel c ON c.id = v.channel_id

@@ -12,7 +12,7 @@ from unittest.mock import ANY, call, patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote_plus
 
-from collector import collect, db, purge, yt
+from collector import analyze, collect, db, purge, report, yt
 
 
 NOW = datetime(2026, 12, 1, 20, tzinfo=UTC)
@@ -292,6 +292,96 @@ class CollectorTests(unittest.TestCase):
         with self.connection:
             self.connection.execute("INSERT INTO snapshot VALUES (?, ?, 10, 1, 2)",
                                     (video_id, db.timestamp(ts)))
+
+    def test_own_channel_bypasses_cap_country_indic_and_language_and_is_not_exported(self):
+        self.config.update(own_channel={"channel": "UCown", "market": "US"}, max_tracked_channels=1)
+        self.insert_channel("competitor", count=10)
+        self.insert_channel("UCown", country="IN")
+        self.insert_video("own-video", channel_id="UCown")
+        self.connection.execute("UPDATE video SET lang_match = 0, title = 'नमस्ते' WHERE id = 'own-video'")
+        self.connection.commit()
+        uploaded = []
+
+        def respond(resource, params, *, before_retry):
+            if resource == "channels":
+                return {"items": [{**channel_item(channel_id),
+                                    "snippet": {"title": "Own unique title" if channel_id == "UCown" else "Other",
+                                                "country": "IN" if channel_id == "UCown" else "US"}}
+                                   for channel_id in params["id"].split(",")]}
+            if resource == "playlistItems":
+                uploaded.append(params["playlistId"])
+                return {"items": [{"contentDetails": {"videoId": "own-video", "videoPublishedAt": db.timestamp(NOW)}}]}
+            self.assertEqual(resource, "videos")
+            item = video_item("own-video", "UCown")
+            item["snippet"].update(title="Own unique upload", defaultAudioLanguage="hi")
+            return {"items": [item]}
+
+        self.api.side_effect = respond
+        run = collect.Collection(self.connection, self.config, lambda: NOW)
+        run.track_own_channel()
+        run.promote_channels()
+        self.assertEqual([tuple(row) for row in self.connection.execute(
+            "SELECT id, own, tracked FROM channel ORDER BY id")], [("UCown", 1, 1), ("competitor", 0, 1)])
+        run.refresh_channels()
+        run.uploads()
+        run.snapshot()
+        self.assertCountEqual(uploaded, ["uploads-UCown", "uploads-competitor"])
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0], 1)
+        self.assertEqual(self.connection.execute("SELECT lang_match FROM video").fetchone()[0], 0)
+        # Also test the unknown-country Indic branch, independently of the language filter.
+        self.connection.execute("UPDATE channel SET country = NULL WHERE own = 1")
+        self.connection.execute("UPDATE video SET title = 'नमस्ते', lang_match = 1")
+        self.connection.execute("DELETE FROM channel_day WHERE channel_id = 'UCown'")
+        self.connection.commit()
+        run.uploads()
+        self.assertEqual(uploaded.count("uploads-UCown"), 2)
+        later = collect.Collection(self.connection, self.config, lambda: NOW + timedelta(hours=3))
+        later.snapshot()
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0], 2)
+        # Make the own video eligible for ordinary analysis so exclusion cannot
+        # accidentally be provided by the market/language filters instead.
+        self.connection.execute("UPDATE channel SET country = 'US' WHERE own = 1")
+        self.connection.execute("UPDATE video SET title = 'Own unique upload', lang_match = 1")
+        self.connection.commit()
+        export = analyze.build_export(self.root / "db.sqlite", self.config, NOW)
+        for market in export["markets"]:
+            self.assertEqual(market["videos"], [])
+            self.assertEqual(market["channels"], [])
+            self.assertEqual(market["coverage"]["videos"], 0)
+        for rendered in (json.dumps(export), analyze.markdown(export),
+                         report.build(json.dumps(export), report.TEMPLATE.read_text(encoding="utf-8"))):
+            self.assertNotIn("Own unique", rendered)
+            self.assertNotIn("UCown", rendered)
+
+    def test_own_handle_resolution_charges_one_unit_and_refreshes_before_uploads(self):
+        self.config["own_channel"] = {"channel": "@mine", "market": "US"}
+        self.api.side_effect = [
+            {"items": [{"id": "UCmine"}]}, {"items": [channel_item("UCmine")]},
+            {"items": [{"contentDetails": {"videoId": "own", "videoPublishedAt": db.timestamp(NOW)}}]},
+            {"items": [video_item("own", "UCmine")]},
+        ]
+        code, run = self.run_collector(no_search=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.api.call_args_list[0],
+                         call("channels", {"part": "id", "forHandle": "@mine"}, before_retry=ANY))
+        self.assertEqual(db.daily_usage(self.connection, run.day)["units"], 4)
+        self.assertEqual([args.args[0] for args in self.api.call_args_list],
+                         ["channels", "channels", "playlistItems", "videos"])
+        self.assertEqual(tuple(self.connection.execute("SELECT id, own, tracked FROM channel").fetchone()),
+                         ("UCmine", 1, 1))
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0], 1)
+
+    def test_own_handle_not_found_records_error_and_continues(self):
+        self.config["own_channel"] = {"channel": "@missing", "market": "US"}
+        self.insert_video("other")
+        self.api.side_effect = [{"items": []}, {"items": [channel_item("A")]},
+                                {"items": [video_item("other", "A")]}]
+        code, run = self.run_collector(no_search=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(db.daily_usage(self.connection, run.day)["units"], 3)
+        errors = self.connection.execute("SELECT errors FROM collection_run WHERE id = ?", (run.run_id,)).fetchone()[0]
+        self.assertIn("Own channel not found: @missing", errors)
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0], 1)
 
     def test_search_budget_rotation_resume_and_reset(self):
         del self.config["search_durations"]
