@@ -1,6 +1,7 @@
 ﻿"""Offline M2 export and migration tests with hand-calculated fixture gains."""
 
 from datetime import UTC, datetime, timedelta
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -53,6 +54,32 @@ class AnalyzeTests(unittest.TestCase):
     def export(self):
         self.connection.commit()
         return analyze.build_export(self.path, CONFIG, NOW)
+
+    def test_niche_ids_are_stable_across_exports_and_support_vietnamese(self):
+        seeds = (("US", TOPIC, "Science", "black holes"), ("VN", None, "", "ẩm thực"))
+        for market, topic_url, topic, phrase in seeds:
+            for index in range(3):
+                self.video(f"{market}-shared-{index}", age=1, snapshots=[(0, 10)], market=market,
+                           topic=topic_url, title=phrase)
+        first = self.export()
+        # An earlier-sorting seed changes the old enumeration index, and the shared
+        # seed gains another member without changing its identity.
+        for market, topic_url, topic, phrase in seeds:
+            for index in range(3):
+                self.video(f"{market}-other-{index}", age=1, snapshots=[(0, 20)], market=market,
+                           topic=topic_url, title="aardvark animals")
+            self.video(f"{market}-extra", age=1, snapshots=[(0, 15)], market=market,
+                       topic=topic_url, title=phrase)
+        second = self.export()
+        for market, topic_url, topic, phrase in seeds:
+            expected = f"{market}-long-" + hashlib.sha1((topic + "\x1f" + phrase).encode("utf-8")).hexdigest()[:8]
+            before = next(entry for entry in first["markets"] if entry["id"] == market)
+            after = next(entry for entry in second["markets"] if entry["id"] == market)
+            self.assertEqual(before["kinds"]["long"]["niches"][0]["id"], expected)
+            self.assertIn(expected, [item["id"] for item in after["kinds"]["long"]["niches"]])
+            self.assertTrue(all(item["niche_id"] == expected for item in after["videos"]
+                                if "shared" in item["id"] or "extra" in item["id"]))
+            self.assertRegex(expected, r"^(US|VN)-long-[0-9a-f]{8}$")
 
     def test_tolerance_exact_gain_null_and_scope(self):
         # Late edge (+6h relative to the target) yields 100-45=55 over 18h.
@@ -107,7 +134,7 @@ class AnalyzeTests(unittest.TestCase):
         config = {**CONFIG, "markets": [{**CONFIG["markets"][0], "exclude_channel_countries": ["IN"]},
                                         CONFIG["markets"][1]]}
         export = analyze.build_export(self.path, config, NOW)
-        self.assertEqual(export["schema_version"], 2)
+        self.assertEqual(export["schema_version"], 3)
         self.assertEqual(export["filters"], {
             "lang_match": [1, None], "exclude_channel_countries": {"US": ["IN"], "VN": []},
             "exclude_indic_titles_when_country_unknown": True,
@@ -288,7 +315,7 @@ class MigrationTests(unittest.TestCase):
                 )
             connection.close()
             config = {**CONFIG, "markets": [{**CONFIG["markets"][0], "exclude_channel_countries": ["IN"]}]}
-            self.assertEqual(analyze.build_export(path, config, NOW)["schema_version"], 2)
+            self.assertEqual(analyze.build_export(path, config, NOW)["schema_version"], 3)
             connection = db.connect(path)
             try:
                 self.assertEqual(tuple(connection.execute("SELECT id, country FROM channel").fetchone()),

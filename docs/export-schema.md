@@ -1,6 +1,6 @@
-# `out/export.json` — contract v2
+# `out/export.json` — contract v3
 
-Approved 2026-12-04. v2 (2026-12-04): off-market channel filter added to `filters`. Read by `report.html`, `export.md` and the M3 AI pipeline. Nothing else reads the DB for reporting.
+Approved 2026-12-04. v2 (2026-12-04): off-market channel filter added to `filters`. v3 (2026-12-10): niche ids are stable per seed instead of list positions. Read by `report.html`, `export.md` and the M3 AI pipeline. Nothing else reads the DB for reporting.
 
 ## Rules
 - `null` = insufficient data. Never 0, never interpolated.
@@ -16,7 +16,7 @@ Approved 2026-12-04. v2 (2026-12-04): off-market channel filter added to `filter
 ## Top level
 ```jsonc
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "generated_at": "2026-12-04T03:00:00Z",            // UTC ISO 8601
   "filters": { "lang_match": [1, null],
                "exclude_channel_countries": { "US": ["IN", "PK", "BD", "NP", "LK"], "VN": [] },
@@ -81,10 +81,11 @@ Lists are ranked by `gain["7d"]`, falling back to `gain["24h"]` while 7d is unav
 
 ### niche (adds)
 ```jsonc
-{ "id": "US-long-12", "label": "Science · black holes / space facts",
+{ "id": "US-long-3f9a2c1e", "label": "Science · black holes / space facts",
   "phrases": ["black holes", "space facts"], "topics": ["Science"],
   "daily": [ { "date": "2026-12-02", "gain": 350000, "videos": 70 } ] }   // UTC date; only videos with a snapshot on both D-1 and D (last of each day)
 ```
+`id` = `{market}-{kind}-{h8}`, `h8` = first 8 hex chars of SHA-1 over UTF-8 `topic + "\x1f" + phrase` of the niche's seed (`topic` is `""` when the seed has none). The same seed gives the same id in every export; an id disappears when its seed no longer forms a niche.
 ### format (adds)
 `{ "id": "how_to", "type": "duration|title_pattern|live", "label": "How to" }`
 Duration ids (long only): `"<8m"`, `"8-20m"`, `">20m"`. Title patterns: `"vs"`, `"how_to"`, `"top_n"`, `"explained"`. Live: `"live"`, `"premiere"`.
@@ -96,7 +97,7 @@ Duration ids (long only): `"<8m"`, `"8-20m"`, `">20m"`. Title patterns: `"vs"`, 
 ## video
 ```jsonc
 { "id": "abc123", "channel_id": "UC…", "title": "…", "published_at": "…", "duration_s": 512,
-  "inferred_short": false, "lang_unverified": false, "niche_id": "US-long-12", "formats": ["8-20m", "explained"],
+  "inferred_short": false, "lang_unverified": false, "niche_id": "US-long-3f9a2c1e", "formats": ["8-20m", "explained"],
   "views": 1840221, "views_at": "…",
   "gain": { "24h": 90210, "7d": null, "30d": null },
   "span_hours": { "24h": 23.1, "7d": null, "30d": null },

@@ -20,7 +20,7 @@
       "additionalProperties": false,
       "required": ["niche_id", "market", "kind", "label", "angle", "scores", "persona", "evidence_ids"],
       "properties": {
-        "niche_id": { "type": "string", "pattern": "^(US|VN)-(short|long)-[0-9]+$" },
+        "niche_id": { "type": "string", "pattern": "^(US|VN)-(short|long)-[0-9a-f]{8}$" },
         "market": { "type": "string", "enum": ["US", "VN"] },
         "kind": { "type": "string", "enum": ["short", "long"] },
         "label": { "type": "string", "maxLength": 120, "description": "The niche label copied verbatim from the digest" },
@@ -76,7 +76,7 @@
       "required": ["id", "niche_id", "label", "claim", "value", "video_ids"],
       "properties": {
         "id": { "type": "string", "pattern": "^E[0-9]+$" },
-        "niche_id": { "type": "string", "pattern": "^(US|VN)-(short|long)-[0-9]+$" },
+        "niche_id": { "type": "string", "pattern": "^(US|VN)-(short|long)-[0-9a-f]{8}$" },
         "label": { "type": "string", "enum": ["Measured", "Candidate"] },
         "claim": { "type": "string", "maxLength": 200 },
         "value": { "type": "string", "maxLength": 120, "description": "Number or phrase exactly as in the input, with window and span" },

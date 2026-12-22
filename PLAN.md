@@ -40,7 +40,7 @@ Facts verified against official documentation on 2026-12-01. **[unverified]** = 
 
 ### Local AI CLIs
 - `claude -p`: new session per call; `--no-session-persistence` saves no transcript; `--tools "WebSearch,WebFetch"` + `--disallowedTools "mcp__*"` limits tools; `--json-schema` + `--output-format json` validates output.
-- **M0 verified (Claude Code 2.1.332):** `--safe-mode` disables CLAUDE.md, skills, plugins, hooks, MCP servers and output styles while keeping subscription login. A test showed global rules present without it and absent with it; `--no-session-persistence` saved no transcript.
+- **M0 verified (Claude Code 2.1.332):** `--safe-mode` disables CLAUDE.md, skills, plugins, hooks, MCP servers and output styles while keeping subscription login. A test showed global rules present without it and absent with it; `--no-session-persistence` saved no transcript. **Re-verified 2026-12-10 on 2.1.341:** without it the global CLAUDE.md, AGENTS.md and memory load; with it none.
 - **M3 verified (live, 2026-12-08):** `--json-schema` rejects a `"$schema"` draft-2020-12 line (removed from the stage-2 schema); the answer comes back in the envelope's `structured_output`. Headless web tools need `--allowedTools "WebSearch,WebFetch"` as well as `--tools`. No transcript saved with `--no-session-persistence`. A small call showed `total_cost_usd` ~$0.08.
 - Whether scripted `claude -p` counts against subscription limits: **[unverified]**.
 - **M0 verified (codex-cli 0.172.0):** `codex exec --ephemeral --sandbox read-only --skip-git-repo-check -o <file>` saved no session file. Global `~/.codex/AGENTS.md` still loads (also with `--ignore-user-config`), but output-only prompts are answered directly — accepted. Avoid `--trust` (persists even with `--ephemeral`). Web search flag for `exec` **[unverified]**. M3: `--output-schema` works for stage 2; a live run created no session file.
@@ -81,7 +81,7 @@ Facts verified against official documentation on 2026-12-01. **[unverified]** = 
 ### Outputs
 - `report.html` — single offline file, data embedded, charts drawn as inline SVG (no chart library; M2 decision). Per market: top niches/topics/formats per window, view-gain lines per niche, Broad-vs-Spike scatter (channels × top-video share), sortable tables linking to videos, data-health panel (runs, gaps, quota, purge log, view-count change markers).
 - `export.md` — metric definitions + labels, top niches/topics/formats/keywords per market and window, top supporting videos. Small enough to paste into a chat.
-- `export.json` — contract in `docs/export-schema.md` (v1); top 100 niches/keywords per market × kind, ~2 MB.
+- `export.json` — contract in `docs/export-schema.md` (v3); top 100 niches/keywords per market × kind, ~2 MB. Niche ids are stable per seed: `{market}-{kind}-{first 8 hex of SHA-1(topic \x1f phrase)}`.
 
 ### Storage model
 - `niche`, `channel`, `video` (each with `fetched_at`), `snapshot(video_id, ts, views, likes, comments)`, `video_niche(method)`, `phrase(source)`, `metric_change_event`, `collection_run(units, gaps, errors)`.
@@ -164,6 +164,7 @@ ViewCurrent/
 | **M2** (1–2 wk) | Niche discovery, windows, `report.html`, `export.md`/`.json` | ✅ Numbers match hand calculation (fixture tests + 900/900 real window gains). ✅ Broad/Mixed/Spike labels. ✅ Shorts separate. ✅ `export.md` ≤15k chars. ✅ Data-health panel; "insufficient data" for unmeasured values. Changes during M2: `daily_unit_budget` 3,000 → 6,000 (quota target now <60%); snapshots skip `lang_match = 0`; niche needs ≥3 channels; `purge_json` per run; scheduled task passes `--scheduled` (silent), manual `run.bat` opens the report. **M2 done 2026-12-04.** |
 | **M3** (1–2 wk) | AI pipeline: prompts, `_rules.md`, runner, output checks, CLI switch, skill, `ai/AGENTS.md`, `plan.bat niches/build` | ✅ Stage 2 valid JSON live: Claude 5 niches, Codex 3. ✅ Live `build US-long-1059` ran 9, 3–8 in order, all headings first try; retry covered by offline tests. ✅ No transcripts (Claude and Codex checked). ✅ Codex switch (`--cli codex`). ✅ Skill APPROVE (SkillSpector 0/100), installed; inventory + AGENTS.md §7 updated. Changes during M3: off-market filter (issue 1), export schema v2, `$schema` line dropped from stage-2 schema, `--allowedTools` for web, `build --only`, CLI error text in failures, 60 offline tests. **M3 done 2026-12-08.** |
 | **M4** (3–5 days) | Own channel tracking, `plan.bat replan` | ✅ Live replan (Claude, no own channel yet): note applied, 3/week request refused by ramp rule, code-built `## Ramp facts` appended. ✅ Own-channel gains + ramp counting covered by offline tests (83 total). Changes during M4: `config.own_channel` (`{channel, market}` or null), `channel.own` flag (bypasses cap/off-market/lang filters, excluded from exports/report), handle resolved each run (1 unit), `own-channel.json` computed in code (local Mon–Sun weeks, ramp eligibility), `10-replan.md` + `10-replan.json` sidecar, stage 8 writes `08-content-plan.json` (niche ID), replan needs no export; stage-2 schema v2 (`angle`, label verbatim and checked). **M4 done 2026-12-10.** |
+| **M5** (1 day) | Stable niche IDs, `--safe-mode` re-check | ✅ `--safe-mode` re-verified on 2.1.341. ✅ Niche ids from the seed hash (export schema v3, stage-2 `niche_id` pattern `[0-9a-f]{8}`); same seed → same id across exports, Vietnamese seeds covered; 84 offline tests. ⏳ First live run with the new ids (needs `run.bat` export + `plan.bat niches`). A progress monitor was built and then removed at the user's request (back in §6). **M5 done 2026-12-10.** |
 
 Total ≈ 5–7 weeks.
 
@@ -184,13 +185,13 @@ Total ≈ 5–7 weeks.
 - When a milestone is done: update its row above, **overwrite `HANDOFF.md`** (current state, data facts, open issues, repo map, next milestone's scope, owners and acceptance criteria, working rules), give the user a commit message, then give a ready-to-paste **handoff prompt** for the next milestone's session.
 
 ## 6. Later
-- Visual progress monitor for `plan.bat`: runner writes `runs/<date>/progress.json` per stage (state, attempt, times, error); a stepper page (or future app UI) reads it. Codex: progress file; Claude: page.
+- Visual progress monitor for `plan.bat`: runner writes `runs/<date>/progress.json` per stage (state, attempt, times, error); a stepper page (or future app UI) reads it. Codex: progress file; Claude: page. (Built in M5, removed at the user's request.)
 - Stage 1: hardware scan + free-tier tool routing (AI web-searches current tiers, "checked on" date).
 - Alerts after each collection run (e.g. "niche turns Broad").
 - Trends API if alpha access covers YouTube Search.
 
 ## 7. Open risks
-- `--safe-mode` may not exclude global rules → `--bare` needs a paid API key.
+- `--safe-mode` may not exclude global rules on a future CLI → re-check after CLI updates; fallback `--bare` needs a paid API key.
 - Scripted `claude -p` may consume subscription limits quickly.
 - Policy permission to send API data to AI services is unconfirmed.
 - Search bias toward big channels may hide small-creator niches.

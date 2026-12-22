@@ -18,6 +18,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from heapq import nsmallest
+import hashlib
 from itertools import groupby, pairwise
 import json
 import os
@@ -400,8 +401,9 @@ def analyze_kind(market, kind, videos):
             keywords[phrase].append(video)
     groups = {
         "niches": [
-            niche_metrics(members, f"{market}-{kind}-{index}", seed)
-            for index, (seed, members) in enumerate(sorted(niches.items()), 1)
+            niche_metrics(members, f"{market}-{kind}-" +
+                          hashlib.sha1("\x1f".join(seed).encode("utf-8")).hexdigest()[:8], seed)
+            for seed, members in sorted(niches.items())
             if len({video.item["channel_id"] for video in members}) >= 3
         ],
         "formats": [
@@ -536,7 +538,7 @@ def build_export(path, config, now=None):
     for market, video in videos:
         by_market[market].append(video)
     return {
-        "schema_version": 2, "generated_at": utc_text(now),
+        "schema_version": 3, "generated_at": utc_text(now),
         "filters": {
             "lang_match": [1, None], "exclude_channel_countries": excluded_countries,
             "exclude_indic_titles_when_country_unknown": True,
